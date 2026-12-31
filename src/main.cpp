@@ -25,6 +25,7 @@
 #include "mesh_io.h"
 #include "ui_icons.h"
 #include "ui_theme.h"
+#include "window_chrome.h"
 
 namespace fs = std::filesystem;
 
@@ -81,6 +82,9 @@ struct ViewerState {
   bool forceOpenSettingsPopup = false; // used in --capture-ui visual audit
   bool forceClosePopups = false;
   bool snapAnimations = false;
+  bool nativeChromeConfigured = false;
+  bool unifiedTitlebar = false;
+  bool isHeadlessRun = false;
   int screenshotCounter = 1;
   float defaultOpacity = 1.0f;
 
@@ -363,6 +367,9 @@ void triggerScreenshot(const std::string& explicitPath = "") {
 void toggleTheme() {
   gState.darkMode = !gState.darkMode;
   vitro::applyTheme(gState.darkMode);
+  if (!gState.isHeadlessRun) {
+    vitro::updateNativeTitlebarTheme(gState.darkMode);
+  }
 }
 
 void loadPaths(const std::vector<std::string>& rawPaths) {
@@ -547,16 +554,19 @@ void drawTopToolbar(float winW, const vitro::UiPalette& pal) {
     dl->AddLine(ImVec2(0.0f, kTopBarHeight - 0.5f), ImVec2(winW, kTopBarHeight - 0.5f),
                 vitro::colU32(pal.divider), 1.0f);
 
-    // Pure typography title on far left (no redundant logo icon)
-    if (vitro::gFonts.regular) ImGui::PushFont(vitro::gFonts.regular, 13.5f);
-    ImVec2 titleSize = ImGui::CalcTextSize("VitroMesh");
-    dl->AddText(ImVec2(14.0f, (kTopBarHeight - titleSize.y) * 0.5f),
-                vitro::colU32(pal.textPrimary), "VitroMesh");
-    if (vitro::gFonts.regular) ImGui::PopFont();
-
-    float x = 14.0f + titleSize.x + 16.0f;
-    drawVerticalSeparator(dl, x, 10.0f, kTopBarHeight - 10.0f, pal);
-    x += 10.0f;
+    float x = 10.0f;
+    if (gState.unifiedTitlebar) {
+      // Reserve clean left space for macOS native traffic lights (x = 14, 34, 54)
+      x = 78.0f;
+      if (vitro::gFonts.regular) ImGui::PushFont(vitro::gFonts.regular, 13.5f);
+      ImVec2 titleSize = ImGui::CalcTextSize("VitroMesh");
+      dl->AddText(ImVec2(x, (kTopBarHeight - titleSize.y) * 0.5f),
+                  vitro::colU32(pal.textPrimary), "VitroMesh");
+      if (vitro::gFonts.regular) ImGui::PopFont();
+      x += titleSize.x + 14.0f;
+      drawVerticalSeparator(dl, x, 10.0f, kTopBarHeight - 10.0f, pal);
+      x += 10.0f;
+    }
 
     // Group 1: File Actions
     ImGui::SetCursorScreenPos(ImVec2(x, btnY));
@@ -743,6 +753,16 @@ void drawTopToolbar(float winW, const vitro::UiPalette& pal) {
       ImGui::EndPopup();
     }
     ImGui::PopStyleVar(2);
+
+    // Allow native macOS window dragging & double-click zoom on empty unified top bar space
+    if (gState.unifiedTitlebar && ImGui::IsWindowHovered() && !ImGui::IsAnyItemHovered() &&
+        !ImGui::IsAnyItemActive() && ImGui::GetIO().MousePos.x >= 72.0f) {
+      if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
+        vitro::performNativeTitlebarDoubleClick();
+      } else if (ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+        vitro::beginNativeWindowDrag();
+      }
+    }
   }
   ImGui::End();
   ImGui::PopStyleVar();
@@ -1339,6 +1359,11 @@ void drawViewportHud(float winH, const vitro::UiPalette& pal) {
 }
 
 void renderVitroUI() {
+  if (!gState.isHeadlessRun && !gState.nativeChromeConfigured) {
+    gState.unifiedTitlebar = vitro::configureNativeTitlebar(gState.darkMode);
+    gState.nativeChromeConfigured = true;
+  }
+
   handleKeyboardShortcuts();
 
   const vitro::UiPalette& pal = vitro::getPalette(gState.darkMode);
@@ -1681,9 +1706,11 @@ int main(int argc, char** argv) {
   polyscope::options::configureImGuiStyleCallback = []() { vitro::applyTheme(gState.darkMode); };
 
   if (headlessVerify || e2eTest) {
+    gState.isHeadlessRun = true;
     polyscope::options::allowHeadlessBackends = true;
     polyscope::init("openGL_mock");
   } else {
+    gState.isHeadlessRun = false;
     polyscope::init();
   }
 

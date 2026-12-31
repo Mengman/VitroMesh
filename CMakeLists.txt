@@ -47,14 +47,21 @@ set(VIEWER_SOURCES
 )
 
 if(APPLE)
-  list(APPEND VIEWER_SOURCES src/file_dialog_mac.mm)
+  list(APPEND VIEWER_SOURCES
+    src/file_dialog_mac.mm
+    src/window_chrome_mac.mm
+  )
 elseif(WIN32)
   list(APPEND VIEWER_SOURCES
     src/file_dialog_win.cpp
+    src/window_chrome_win.cpp
     windows/app.rc
   )
 else()
-  list(APPEND VIEWER_SOURCES src/file_dialog_stub.cpp)
+  list(APPEND VIEWER_SOURCES
+    src/file_dialog_stub.cpp
+    src/window_chrome_stub.cpp
+  )
 endif()
 
 add_executable(VitroMesh ${VIEWER_SOURCES})
@@ -72,7 +79,7 @@ if(MSVC)
 endif()
 
 if(WIN32)
-  target_link_libraries(VitroMesh PRIVATE ole32 shell32 uuid)
+  target_link_libraries(VitroMesh PRIVATE ole32 shell32 uuid dwmapi)
 endif()
 
 if(APPLE)
