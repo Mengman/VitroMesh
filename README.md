@@ -22,10 +22,11 @@
   - **Unified Top Toolbar**: Open files/folders, Clear All, Reset Camera (`R`), Perspective/Orthographic toggle (`O`), interactive 3D Slice Plane (`X`), PNG viewport screenshot, global batch opacity presets (`100% | 50% | 25%`), Settings modal (`Cmd/Ctrl + ,`), Theme toggle, and collapsible Sidebar toggle (`Tab`) — with delayed hover tooltips and subtle micro-animations.
   - **Ultra-Compact `LAYERS` Inspector** (collapsible for 100%-width viewport): Solid vs. hollow geometric icons indicate visibility at a glance (click icon to toggle, `Alt + Click` to Solo); inline proportional opacity scrubber pills (`drag` to scrub, `double-click` to toggle `50% / 100%`); hover/selected progressive actions (`Wireframe`, `Solo`, `Remove`); real-time filter search (`Cmd/Ctrl + F`) and Show/Hide All.
   - **Focused `PROPERTIES` Pane**: Per-layer opacity, Smooth/Flat shading, uniform color picker & vertex-color toggle, wireframe overlay with draggable edge width, Back-Face policy (`Same | Diff | Cull`), curve/point radius, plus `Apply to visible`.
-- **Preferences Modal & Bilingual Localization (`English` / `简体中文`)**:
-  - Auto-detects OS language on startup (Simplified Chinese systems default to `简体中文`, all others default to `English`), with instant live switching and zero binary bloat (dynamically merges OS CJK fonts).
-  - Live proportional **Interface Scale** (`85% – 130%`, `5%` step), OIT transparency mode & depth peel layers, ground plane, camera navigation (`Turntable / Free / Planar`), Up Axis (`+Y / +Z / -Y / -Z`), SSAA (`1x / 2x`), loading defaults, searchable Shortcuts reference, and silent background preference persistence.
-  - Platform-native modal UX: macOS top-left close control + `VitroMesh → Settings... (⌘,)` app menu; Windows top-right close button.
+- **Remote SSH Folder Explorer (Optional)**:
+  - Opt-in via **Settings → General → Enable Remote SSH** (off by default to keep the local UI minimal). Adds a slim right-edge icon rail (`Layers` / `Remote SSH`).
+  - Uses the system's native OpenSSH directly (zero extra dependencies) — automatically reads `~/.ssh/config` (including `Include`, `ProxyJump`, keys, and SSH agent) and reuses persistent multiplexed connections (`ControlMaster` on macOS).
+  - **Collapsible Host Tree & `Tab` Path Auto-Completion**: Expand/collapse hosts, keep persistent folder bookmarks (with per-entry hover remove), browse single-level subdirectories, or type remote paths with terminal-style **`Tab` completion** (single match, longest common prefix, and candidate cycling).
+  - **On-Demand Lazy Loading & Local Cache**: Opening a remote folder lists all supported 3D files directly in `LAYERS` without blocking downloads; click any item to stream-download with an inline progress bar and local `size + mtime` cache (or toggle **Auto-Import Remote Folder** in Settings to download automatically).
 - **Multi-Geometry Support in One Viewport**:
   - **Surface Meshes**: `.stl` (binary & ASCII with vertex welding), `.ply` (with optional vertex colors), `.obj`, `.off`
   - **Curves / Contours**: `.ply` (`element edge`), `.obj` (`l` polylines), `.off` (2-vertex edges)

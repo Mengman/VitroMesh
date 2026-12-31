@@ -24,6 +24,8 @@
 #include "file_dialog.h"
 #include "i18n.h"
 #include "mesh_io.h"
+#include "remote_ssh.h"
+#include "remote_ui.h"
 #include "settings.h"
 #include "settings_ui.h"
 #include "ui_icons.h"
@@ -36,7 +38,16 @@ namespace {
 
 constexpr float kTopBarHeight = 38.0f;
 constexpr float kSidebarExpandedWidth = 296.0f;
+constexpr float kActivityRailWidth = 32.0f;
 constexpr const char* kSlicePlaneName = "VitroMesh Slice";
+
+enum class RemoteLoadState {
+  Local = 0,
+  Unloaded,
+  Downloading,
+  Loaded,
+  Failed,
+};
 
 struct SceneEntry {
   std::string name;
@@ -62,6 +73,16 @@ struct SceneEntry {
   float radius = 0.002f;
   bool hasVertexColors = false;
   bool showVertexColors = false;
+
+  // Remote SSH lazy layer fields
+  bool isRemote = false;
+  std::string remoteHost;
+  std::string remotePath;
+  uint64_t remoteSize = 0;
+  int64_t remoteMtime = 0;
+  RemoteLoadState remoteState = RemoteLoadState::Local;
+  uint64_t downloadTaskId = 0;
+  float downloadProgress = 0.0f;
 };
 
 struct ViewerState {
@@ -73,6 +94,12 @@ struct ViewerState {
   vitro::AppSettings settings;
   vitro::SettingsUiState settingsUi;
   bool persistSettings = true;
+
+  // Remote SSH state
+  int activeSidebarTab = 0; // 0: Layers, 1: Remote SSH
+  float sidebarPanelWidth = kSidebarExpandedWidth;
+  vitro::RemoteSshClient sshClient;
+  vitro::RemoteUiState remoteUi;
 
   // UI state
   bool darkMode = true;
@@ -163,8 +190,19 @@ float currentTopBarHeight() {
   return std::max(kTopBarHeight, std::round(kTopBarHeight * vitro::getUiScale()));
 }
 
-float currentSidebarWidth() {
-  return std::round(kSidebarExpandedWidth * vitro::getUiScale());
+float currentActivityRailWidth() {
+  return gState.settings.enableRemoteSsh ? std::round(kActivityRailWidth * vitro::getUiScale())
+                                         : 0.0f;
+}
+
+float currentSidebarPanelWidth() {
+  return std::round(gState.sidebarPanelWidth * vitro::getUiScale());
+}
+
+float currentSidebarWidth() { return currentSidebarPanelWidth() + currentActivityRailWidth(); }
+
+bool isEntryLoaded(const SceneEntry& item) {
+  return !item.isRemote || item.remoteState == RemoteLoadState::Loaded;
 }
 
 void persistSettingsIfEnabled() {
@@ -335,6 +373,9 @@ void toggleSoloItem(int index) {
 void removeItemAt(int index) {
   if (index < 0 || index >= static_cast<int>(gState.items.size())) return;
   std::string removedName = gState.items[index].name;
+  if (gState.items[index].downloadTaskId != 0) {
+    gState.sshClient.cancelDownload(gState.items[index].downloadTaskId);
+  }
   if (gState.items[index].structure) {
     polyscope::removeStructure(gState.items[index].structure, false);
   }
@@ -349,22 +390,28 @@ void removeItemAt(int index) {
 }
 
 void clearAllItems() {
+  gState.sshClient.cancelDownload(0);
   for (auto& item : gState.items) {
     if (item.structure) polyscope::removeStructure(item.structure, false);
   }
   gState.items.clear();
   gState.selectedIndex = -1;
   gState.soloActive = false;
+  gState.remoteUi.activeRemoteHost.clear();
+  gState.remoteUi.activeRemoteFolder.clear();
   showToast(vitro::tr(vitro::StrId::ToastClearedAll));
 }
 
 void setAllVisibility(bool vis) {
-  for (auto& item : gState.items) applyItemVisibility(item, vis);
+  for (auto& item : gState.items) {
+    if (isEntryLoaded(item)) applyItemVisibility(item, vis);
+  }
   gState.soloActive = false;
 }
 
 void applyBatchOpacity(float val) {
   for (auto& item : gState.items) {
+    if (!isEntryLoaded(item)) continue;
     if (gState.settings.batchMeshesOnly && item.kind != GeometryKind::SurfaceMesh) continue;
     applyItemOpacity(item, val);
   }
@@ -378,7 +425,7 @@ int detectActiveBatchOpacityIdx() {
     bool allMatch = true;
     count = 0;
     for (const auto& item : gState.items) {
-      if (!item.visible) continue;
+      if (!isEntryLoaded(item) || !item.visible) continue;
       if (gState.settings.batchMeshesOnly && item.kind != GeometryKind::SurfaceMesh) continue;
       count++;
       if (std::fabs(item.opacity - presets[p]) > 0.02f) {
@@ -446,6 +493,291 @@ void toggleTheme() {
     vitro::updateNativeTitlebarTheme(gState.darkMode, currentTopBarHeight());
   }
   persistSettingsIfEnabled();
+}
+
+void registerMeshDataIntoEntry(SceneEntry& entry, const MeshData& data) {
+  if (entry.structure) {
+    polyscope::removeStructure(entry.structure, false);
+    entry.structure = nullptr;
+    entry.mesh = nullptr;
+    entry.curve = nullptr;
+    entry.cloud = nullptr;
+  }
+
+  entry.format = data.format;
+  entry.kind = data.kind;
+  entry.nVertices = data.vertices.size();
+  entry.nFaces = data.faces.size();
+  entry.nEdges = data.edges.size();
+  entry.visible = true;
+  entry.opacity = gState.settings.defaultOpacity;
+  entry.smoothShade = (gState.settings.defaultShading == 0);
+  entry.backFaceIdx = std::clamp(gState.settings.defaultBackFace, 0, 2);
+  entry.hasVertexColors = data.hasVertexColors;
+
+  const auto& col = entry.color;
+  if (data.kind == GeometryKind::SurfaceMesh) {
+    auto* psMesh = polyscope::registerSurfaceMesh(entry.name, data.vertices, data.faces);
+    psMesh->setSurfaceColor({col[0], col[1], col[2]});
+    psMesh->setTransparency(entry.opacity);
+    psMesh->setShadeStyle(entry.smoothShade ? polyscope::MeshShadeStyle::Smooth
+                                            : polyscope::MeshShadeStyle::Flat);
+    psMesh->setEdgeWidth(0.0);
+    psMesh->setBackFacePolicy(backFaceFromIndex(entry.backFaceIdx));
+    if (data.hasVertexColors) {
+      auto* q = psMesh->addVertexColorQuantity("vertex_colors", data.vertexColors);
+      q->setEnabled(true);
+      entry.showVertexColors = true;
+    }
+    entry.mesh = psMesh;
+    entry.structure = psMesh;
+  } else if (data.kind == GeometryKind::CurveNetwork) {
+    auto* psCurve = polyscope::registerCurveNetwork(entry.name, data.vertices, data.edges);
+    entry.radius = gState.settings.defaultCurveRadius;
+    psCurve->setColor({col[0], col[1], col[2]});
+    psCurve->setRadius(entry.radius, true);
+    psCurve->setTransparency(entry.opacity);
+    if (data.hasVertexColors) {
+      auto* q = psCurve->addNodeColorQuantity("vertex_colors", data.vertexColors);
+      q->setEnabled(true);
+      entry.showVertexColors = true;
+    }
+    entry.curve = psCurve;
+    entry.structure = psCurve;
+  } else {
+    auto* psCloud = polyscope::registerPointCloud(entry.name, data.vertices);
+    entry.radius = gState.settings.defaultPointRadius;
+    psCloud->setPointColor({col[0], col[1], col[2]});
+    psCloud->setPointRadius(entry.radius, true);
+    psCloud->setTransparency(entry.opacity);
+    if (data.hasVertexColors) {
+      auto* q = psCloud->addColorQuantity("vertex_colors", data.vertexColors);
+      q->setEnabled(true);
+      entry.showVertexColors = true;
+    }
+    entry.cloud = psCloud;
+    entry.structure = psCloud;
+  }
+}
+
+void ensureRemoteHostsLoaded() {
+  if (!gState.remoteUi.hostsLoaded) {
+    gState.remoteUi.hosts = vitro::loadRemoteHostHistory();
+    gState.remoteUi.hostsLoaded = true;
+  }
+}
+
+void recordRecentRemoteFolder(const std::string& hostName, const std::string& resolvedPath) {
+  if (hostName.empty() || resolvedPath.empty()) return;
+  ensureRemoteHostsLoaded();
+  bool foundHost = false;
+  for (auto& h : gState.remoteUi.hosts) {
+    if (h.name == hostName) {
+      foundHost = true;
+      h.expanded = true;
+      auto it = std::find(h.recentFolders.begin(), h.recentFolders.end(), resolvedPath);
+      if (it != h.recentFolders.end()) h.recentFolders.erase(it);
+      h.recentFolders.insert(h.recentFolders.begin(), resolvedPath);
+      if (h.recentFolders.size() > 16) h.recentFolders.resize(16);
+      break;
+    }
+  }
+  if (!foundHost) {
+    vitro::RemoteHostRecord rec;
+    rec.name = hostName;
+    rec.fromSshConfig = false;
+    rec.expanded = true;
+    rec.recentFolders.push_back(resolvedPath);
+    gState.remoteUi.hosts.push_back(std::move(rec));
+  }
+  if (gState.persistSettings) {
+    vitro::saveRemoteHostHistory(gState.remoteUi.hosts);
+  }
+}
+
+void startDownloadForItem(int idx) {
+  if (idx < 0 || idx >= static_cast<int>(gState.items.size())) return;
+  auto& item = gState.items[idx];
+  if (!item.isRemote || item.remoteState == RemoteLoadState::Downloading ||
+      item.remoteState == RemoteLoadState::Loaded) {
+    return;
+  }
+  item.remoteState = RemoteLoadState::Downloading;
+  item.downloadProgress = 0.0f;
+  item.downloadTaskId = gState.sshClient.requestDownloadFile(item.remoteHost, item.remotePath,
+                                                             item.remoteSize, item.remoteMtime);
+}
+
+void openRemoteFolder(const std::string& host, const std::string& folderPath) {
+  gState.remoteUi.lastError.clear();
+  gState.remoteUi.listingInProgress = true;
+  gState.sshClient.requestListFolder(host, folderPath, 0);
+}
+
+void pollRemoteAsyncTasks() {
+  // 1. Poll completed directory listings
+  auto listings = gState.sshClient.pollListings();
+  for (auto& done : listings) {
+    if (done.listing.ok) {
+      vitro::cacheRemoteSubdirs(gState.remoteUi, done.listing.host, done.listing.requestedPath,
+                                done.listing.subdirs);
+      vitro::cacheRemoteSubdirs(gState.remoteUi, done.listing.host, done.listing.resolvedPath,
+                                done.listing.subdirs);
+    }
+
+    if (done.requestTag == 2) {
+      // Async Tab path auto-completion inside Remote Explorer
+      if (done.taskId != gState.remoteUi.activeCompleteTaskId) continue;
+      gState.remoteUi.activeCompleteTaskId = 0;
+      if (done.listing.ok) {
+        gState.remoteUi.lastError.clear();
+        vitro::applyRemoteAsyncCompletion(gState.remoteUi, done.listing.host,
+                                          gState.remoteUi.completeRequestSplit,
+                                          done.listing.subdirs);
+      } else {
+        gState.remoteUi.lastError = done.listing.error;
+      }
+      continue;
+    }
+
+    if (done.requestTag == 1) {
+      // Inline folder-only subdir browse inside Remote Explorer
+      if (done.taskId != gState.remoteUi.activeBrowseTaskId) continue;
+      gState.remoteUi.listingInProgress = gState.sshClient.hasActiveListings();
+      if (done.listing.ok) {
+        gState.remoteUi.browsingSubdirs = true;
+        gState.remoteUi.browseCurrentPath = done.listing.resolvedPath;
+        gState.remoteUi.browseSubdirs = std::move(done.listing.subdirs);
+        std::strncpy(gState.remoteUi.pickerPathBuf, gState.remoteUi.browseCurrentPath.c_str(),
+                     sizeof(gState.remoteUi.pickerPathBuf) - 1);
+        gState.remoteUi.pickerPathBuf[sizeof(gState.remoteUi.pickerPathBuf) - 1] = '\0';
+        gState.remoteUi.pendingPickerText = gState.remoteUi.browseCurrentPath;
+        gState.remoteUi.pendingApplyPickerText = true;
+        gState.remoteUi.lastError.clear();
+      } else {
+        gState.remoteUi.lastError = done.listing.error;
+      }
+      continue;
+    }
+
+    // requestTag == 0: Open remote folder directly into Layers tab!
+    gState.remoteUi.listingInProgress = gState.sshClient.hasActiveListings();
+    if (!done.listing.ok) {
+      gState.remoteUi.lastError = done.listing.error;
+      showToast(done.listing.error, 3.5);
+      continue;
+    }
+
+    gState.remoteUi.lastError.clear();
+    recordRecentRemoteFolder(done.listing.host, done.listing.resolvedPath);
+    gState.remoteUi.pickerHost.clear();
+    gState.remoteUi.browsingSubdirs = false;
+
+    // Replace current scene with the remote folder's mesh list
+    gState.sshClient.cancelDownload(0);
+    for (auto& item : gState.items) {
+      if (item.structure) polyscope::removeStructure(item.structure, false);
+    }
+    gState.items.clear();
+    gState.selectedIndex = -1;
+    gState.soloActive = false;
+    gState.remoteUi.activeRemoteHost = done.listing.host;
+    gState.remoteUi.activeRemoteFolder = done.listing.resolvedPath;
+
+    const auto& palette = vitro::getCeramicMeshPalette();
+    for (const auto& fe : done.listing.files) {
+      SceneEntry entry;
+      entry.name = makeUniqueName(fe.name);
+      entry.filepath = "ssh://" + done.listing.host + fe.fullPath;
+      entry.isRemote = true;
+      entry.remoteHost = done.listing.host;
+      entry.remotePath = fe.fullPath;
+      entry.remoteSize = fe.sizeBytes;
+      entry.remoteMtime = fe.mtimeSec;
+      entry.remoteState = RemoteLoadState::Unloaded;
+      entry.visible = false;
+      entry.color = palette[gState.colorCursor % palette.size()];
+      gState.colorCursor++;
+      std::string ext = toLowerCopy(fs::u8path(fe.name).extension().u8string());
+      entry.kind = (ext == ".xyz" || ext == ".pts") ? GeometryKind::PointCloud
+                                                    : GeometryKind::SurfaceMesh;
+      gState.items.push_back(std::move(entry));
+    }
+
+    // Automatically jump to the Layers tab so user sees the folder's meshes right away!
+    gState.activeSidebarTab = 0;
+
+    if (gState.items.empty()) {
+      showToast(vitro::tr(vitro::StrId::RemoteEmptyFolderToast));
+    } else if (gState.settings.autoImportRemoteFolder) {
+      for (int i = 0; i < static_cast<int>(gState.items.size()); ++i) {
+        startDownloadForItem(i);
+      }
+    }
+  }
+
+  // 2. Update live progress for active downloads
+  for (auto& item : gState.items) {
+    if (item.isRemote && item.remoteState == RemoteLoadState::Downloading &&
+        item.downloadTaskId != 0) {
+      float p = gState.sshClient.getDownloadProgress(item.downloadTaskId);
+      if (p >= 0.0f) item.downloadProgress = p;
+    }
+  }
+
+  // 3. Poll completed file downloads
+  auto downloads = gState.sshClient.pollDownloads();
+  for (auto& done : downloads) {
+    int idx = -1;
+    for (int i = 0; i < static_cast<int>(gState.items.size()); ++i) {
+      if (gState.items[i].downloadTaskId == done.taskId) {
+        idx = i;
+        break;
+      }
+    }
+    if (idx < 0) continue;
+
+    auto& item = gState.items[idx];
+    item.downloadTaskId = 0;
+    if (done.result.cancelled) {
+      item.remoteState = RemoteLoadState::Unloaded;
+      item.downloadProgress = 0.0f;
+      continue;
+    }
+    if (!done.result.ok) {
+      item.remoteState = RemoteLoadState::Failed;
+      item.downloadProgress = 0.0f;
+      showToast(done.result.error, 3.2);
+      continue;
+    }
+
+    bool anyLoadedBefore = false;
+    for (int i = 0; i < static_cast<int>(gState.items.size()); ++i) {
+      if (i != idx && isEntryLoaded(gState.items[i])) {
+        anyLoadedBefore = true;
+        break;
+      }
+    }
+
+    auto t0 = std::chrono::steady_clock::now();
+    MeshData data;
+    std::string err;
+    if (!loadMeshFile(done.result.localCachePath, data, err)) {
+      item.remoteState = RemoteLoadState::Failed;
+      showToast(err, 3.2);
+      continue;
+    }
+    registerMeshDataIntoEntry(item, data);
+    item.remoteState = RemoteLoadState::Loaded;
+    item.downloadProgress = 1.0f;
+    gState.selectedIndex = idx;
+    ensureTransparencyModeIfNeeded();
+    if (!anyLoadedBefore || gState.settings.autoResetCameraOnLoad) {
+      polyscope::view::resetCameraToHomeView();
+    }
+    double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+    showToast(vitro::fmtLoadedFiles(1, ms));
+  }
 }
 
 void loadPaths(const std::vector<std::string>& rawPaths) {
@@ -610,7 +942,8 @@ void handleKeyboardShortcuts() {
     toggleSlicePlane();
   }
   if (!cmd && gState.selectedIndex >= 0 &&
-      gState.selectedIndex < static_cast<int>(gState.items.size())) {
+      gState.selectedIndex < static_cast<int>(gState.items.size()) &&
+      isEntryLoaded(gState.items[gState.selectedIndex])) {
     auto& sel = gState.items[gState.selectedIndex];
     if (ImGui::IsKeyPressed(ImGuiKey_H, false)) {
       applyItemVisibility(sel, !sel.visible);
@@ -812,13 +1145,19 @@ void drawRightSidebar(float winW, float winH, float visibleWidth, const vitro::U
 
   const float s = vitro::getUiScale();
   const float topBarH = currentTopBarHeight();
-  const float curSidebarW = currentSidebarWidth();
+  const float railW = currentActivityRailWidth();
+  const float panelW = currentSidebarPanelWidth();
+  const float totalSidebarW = panelW + railW;
   const float sidebarY = topBarH;
   const float sidebarH = std::max(100.0f, winH - topBarH);
   const float sidebarX = winW - visibleWidth;
 
+  if (!gState.settings.enableRemoteSsh && gState.activeSidebarTab != 0) {
+    gState.activeSidebarTab = 0;
+  }
+
   ImGui::SetNextWindowPos(ImVec2(sidebarX, sidebarY), ImGuiCond_Always);
-  ImGui::SetNextWindowSize(ImVec2(curSidebarW, sidebarH), ImGuiCond_Always);
+  ImGui::SetNextWindowSize(ImVec2(totalSidebarW, sidebarH), ImGuiCond_Always);
   ImGui::PushStyleColor(ImGuiCol_WindowBg, pal.sidebarBg);
   ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
 
@@ -829,9 +1168,103 @@ void drawRightSidebar(float winW, float winH, float visibleWidth, const vitro::U
 
   if (ImGui::Begin("##VitroSidebar", nullptr, flags)) {
     ImDrawList* dl = ImGui::GetWindowDrawList();
-    // 1px left vertical divider separating viewport and sidebar
+
+    // Draggable 1px left edge divider to resize right sidebar width smoothly (240..480 logical px)
+    ImGui::SetCursorScreenPos(ImVec2(sidebarX, sidebarY));
+    ImGui::InvisibleButton("##sidebar_h_resize", ImVec2(5.0f, sidebarH));
+    bool hSplitHov = ImGui::IsItemHovered();
+    bool hSplitAct = ImGui::IsItemActive();
+    if (hSplitHov || hSplitAct) {
+      ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeEW);
+    }
+    if (hSplitAct) {
+      gState.sidebarPanelWidth -= ImGui::GetIO().MouseDelta.x / std::max(0.5f, s);
+      float maxLogicalW = std::max(260.0f, (winW * 0.48f - railW) / std::max(0.5f, s));
+      gState.sidebarPanelWidth = std::clamp(gState.sidebarPanelWidth, 240.0f, std::min(480.0f, maxLogicalW));
+    }
     dl->AddLine(ImVec2(sidebarX + 0.5f, sidebarY), ImVec2(sidebarX + 0.5f, sidebarY + sidebarH),
-                vitro::colU32(pal.divider), 1.0f);
+                vitro::colU32((hSplitHov || hSplitAct) ? pal.accent : pal.divider),
+                (hSplitHov || hSplitAct) ? 1.5f : 1.0f);
+
+    // ==================== FAR-RIGHT SLIM VERTICAL ICON RAIL (32*s) ====================
+    if (railW > 0.5f) {
+      const float railX = sidebarX + panelW;
+      dl->AddRectFilled(ImVec2(railX, sidebarY), ImVec2(railX + railW, sidebarY + sidebarH),
+                        vitro::colU32(pal.topBarBg));
+      dl->AddLine(ImVec2(railX + 0.5f, sidebarY), ImVec2(railX + 0.5f, sidebarY + sidebarH),
+                  vitro::colU32(pal.divider), 1.0f);
+
+      const float tabBtn = std::round(24.0f * s);
+      const float tabX = railX + (railW - tabBtn) * 0.5f;
+      const float tabY0 = sidebarY + std::round(8.0f * s);
+      const float tabStep = tabBtn + std::round(6.0f * s);
+
+      auto drawRailTab = [&](const char* id, int tabIdx, vitro::IconKind icon, float y,
+                             const char* tooltip) {
+        bool isAct = (gState.activeSidebarTab == tabIdx);
+        ImGui::SetCursorScreenPos(ImVec2(tabX, y));
+        if (vitro::iconButton(id, icon, tabBtn, tabBtn, 13.5f * s, pal, isAct, false, tooltip)) {
+          gState.activeSidebarTab = tabIdx;
+          if (tabIdx == 1) ensureRemoteHostsLoaded();
+        }
+        if (isAct) {
+          dl->AddRectFilled(ImVec2(railX + railW - 2.0f, y + 3.0f * s),
+                            ImVec2(railX + railW, y + tabBtn - 3.0f * s),
+                            vitro::colU32(pal.accent), 1.0f);
+        }
+      };
+
+      drawRailTab("##rail_layers", 0, vitro::IconKind::LayersTab, tabY0,
+                  vitro::tr(vitro::StrId::TabLayersTip));
+      drawRailTab("##rail_remote", 1, vitro::IconKind::RemoteSshTab, tabY0 + tabStep,
+                  vitro::tr(vitro::StrId::TabRemoteTip));
+    }
+
+    // ==================== TAB 1: FULL-HEIGHT REMOTE SSH EXPLORER ====================
+    if (gState.settings.enableRemoteSsh && gState.activeSidebarTab == 1) {
+      ensureRemoteHostsLoaded();
+      vitro::RemoteUiCallbacks rcbs;
+      rcbs.onReloadHosts = []() {
+        gState.remoteUi.hosts = vitro::loadRemoteHostHistory();
+        gState.remoteUi.hostsLoaded = true;
+      };
+      rcbs.onSaveHistory = []() {
+        if (gState.persistSettings) vitro::saveRemoteHostHistory(gState.remoteUi.hosts);
+      };
+      rcbs.onOpenFolder = [](const std::string& host, const std::string& folder) {
+        openRemoteFolder(host, folder);
+      };
+      rcbs.onBrowseSubdirs = [](const std::string& host, const std::string& folder) {
+        gState.remoteUi.lastError.clear();
+        gState.remoteUi.listingInProgress = true;
+        gState.remoteUi.activeBrowseTaskId = gState.sshClient.requestListFolder(host, folder, 1);
+      };
+      rcbs.onCompletePath = [](const std::string& host, const vitro::RemotePathSplit& split,
+                               const std::string& originalBuf) {
+        // Avoid duplicating an identical in-flight completion request
+        if (gState.remoteUi.activeCompleteTaskId != 0 &&
+            gState.remoteUi.completeRequestHost == host &&
+            gState.remoteUi.completeRequestSplit.parentDir == split.parentDir &&
+            gState.remoteUi.completeOriginalBuf == originalBuf) {
+          return;
+        }
+        gState.remoteUi.lastError.clear();
+        gState.remoteUi.completeRequestHost = host;
+        gState.remoteUi.completeRequestSplit = split;
+        gState.remoteUi.completeOriginalBuf = originalBuf;
+        gState.remoteUi.activeCompleteTaskId =
+            gState.sshClient.requestListFolder(host, split.parentDir, 2);
+      };
+      vitro::drawRemoteExplorerPanel(sidebarX, sidebarY, panelW, sidebarH, pal, gState.remoteUi,
+                                     rcbs);
+      ImGui::End();
+      ImGui::PopStyleVar();
+      ImGui::PopStyleColor();
+      return;
+    }
+
+    // ==================== TAB 0: LAYERS + PROPERTIES ====================
+    const float curSidebarW = panelW;
 
     // Clamp properties pane height dynamically (scales smoothly with UI scale)
     float minLayersH = std::round(110.0f * s);
@@ -868,7 +1301,7 @@ void drawRightSidebar(float winW, float winH, float visibleWidth, const vitro::U
     // Header right buttons: Show/Hide All + Search Filter toggle
     bool anyVisible = false;
     for (const auto& it : gState.items) {
-      if (it.visible) {
+      if (isEntryLoaded(it) && it.visible) {
         anyVisible = true;
         break;
       }
@@ -897,13 +1330,95 @@ void drawRightSidebar(float winW, float winH, float visibleWidth, const vitro::U
 
     float listTopY = sidebarY + headerH;
 
-    // Collapsible compact search filter input
+    // Compact Remote Folder Context Strip when viewing a remote SSH folder
+    if (!gState.remoteUi.activeRemoteFolder.empty()) {
+      const float ctxH = std::round(24.0f * s);
+      dl->AddRectFilled(ImVec2(sidebarX + 1.0f, listTopY),
+                        ImVec2(sidebarX + curSidebarW, listTopY + ctxH),
+                        vitro::colU32(pal.surfaceRecessed, 0.55f));
+      dl->AddLine(ImVec2(sidebarX + 1.0f, listTopY + ctxH - 0.5f),
+                  ImVec2(sidebarX + curSidebarW, listTopY + ctxH - 0.5f),
+                  vitro::colU32(pal.divider), 1.0f);
+
+      const float cBtn = std::round(19.0f * s);
+      const float cBtnY = listTopY + (ctxH - cBtn) * 0.5f;
+      float rightCtxX = sidebarX + curSidebarW - 7.0f * s;
+
+      // Refresh remote folder button
+      rightCtxX -= cBtn;
+      ImGui::SetCursorScreenPos(ImVec2(rightCtxX, cBtnY));
+      if (vitro::iconButton("##rem_ctx_refresh", vitro::IconKind::RefreshMini, cBtn, cBtn,
+                            10.0f * s, pal, false, false,
+                            vitro::tr(vitro::StrId::RemoteRefreshFolderTip))) {
+        openRemoteFolder(gState.remoteUi.activeRemoteHost, gState.remoteUi.activeRemoteFolder);
+      }
+
+      // Download & load all unloaded remote files button
+      bool hasUnloaded = false;
+      for (const auto& it : gState.items) {
+        if (it.isRemote &&
+            (it.remoteState == RemoteLoadState::Unloaded || it.remoteState == RemoteLoadState::Failed)) {
+          hasUnloaded = true;
+          break;
+        }
+      }
+      if (hasUnloaded) {
+        rightCtxX -= (cBtn + 2.0f * s);
+        ImGui::SetCursorScreenPos(ImVec2(rightCtxX, cBtnY));
+        if (vitro::iconButton("##rem_ctx_loadall", vitro::IconKind::DownloadAllMini, cBtn, cBtn,
+                              10.0f * s, pal, false, false,
+                              vitro::tr(vitro::StrId::RemoteLoadAllTip))) {
+          for (int i = 0; i < static_cast<int>(gState.items.size()); ++i) {
+            if (gState.items[i].isRemote &&
+                (gState.items[i].remoteState == RemoteLoadState::Unloaded ||
+                 gState.items[i].remoteState == RemoteLoadState::Failed)) {
+              startDownloadForItem(i);
+            }
+          }
+        }
+      }
+
+      // Context label: ● host / folderBasename
+      float ctxCy = listTopY + ctxH * 0.5f;
+      float dotX = sidebarX + 12.0f * s;
+      dl->AddCircleFilled(ImVec2(dotX, ctxCy), 2.8f * s, IM_COL32(72, 199, 128, 240), 12);
+      std::string ctxLbl =
+          gState.remoteUi.activeRemoteHost + " / " + vitro::remoteBasename(gState.remoteUi.activeRemoteFolder);
+      if (vitro::gFonts.regular) ImGui::PushFont(vitro::gFonts.regular, 10.5f);
+      ImVec2 csz = ImGui::CalcTextSize(ctxLbl.c_str());
+      ImVec4 cClip(dotX + 7.0f * s, listTopY, rightCtxX - 4.0f * s, listTopY + ctxH);
+      dl->AddText(ImGui::GetFont(), ImGui::GetFontSize(),
+                  ImVec2(dotX + 7.0f * s, ctxCy - csz.y * 0.5f), vitro::colU32(pal.textSecondary),
+                  ctxLbl.c_str(), nullptr, 0.0f, &cClip);
+      if (vitro::gFonts.regular) ImGui::PopFont();
+
+      ImGui::SetCursorScreenPos(ImVec2(sidebarX + 8.0f * s, listTopY));
+      ImGui::InvisibleButton("##rem_ctx_tip", ImVec2(std::max(20.0f, rightCtxX - sidebarX - 12.0f * s), ctxH));
+      std::string fullUri = "ssh://" + gState.remoteUi.activeRemoteHost + gState.remoteUi.activeRemoteFolder;
+      vitro::showDelayedTooltip(fullUri.c_str(), nullptr, pal);
+
+      listTopY += ctxH;
+    }
+
+    // Collapsible compact search filter input (unified vertically centered search box)
     if (gState.showFilterBar) {
-      const float filterH = std::round(26.0f * s);
-      ImGui::SetCursorScreenPos(ImVec2(sidebarX + 10.0f * s, listTopY + 1.0f));
-      ImGui::PushItemWidth(curSidebarW - 20.0f * s);
-      if (vitro::gFonts.regular) ImGui::PushFont(vitro::gFonts.regular, 11.5f);
-      ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(7.0f * s, 3.0f * s));
+      const float filterBoxH = std::round(24.0f * s);
+      const float padX = std::round(10.0f * s);
+      ImVec2 fp0(sidebarX + padX, listTopY + std::round(4.0f * s));
+      ImVec2 fp1(sidebarX + curSidebarW - padX, fp0.y + filterBoxH);
+      dl->AddRectFilled(fp0, fp1, vitro::colU32(pal.surfaceRecessed), 5.0f);
+      vitro::drawVectorIcon(dl, vitro::IconKind::Search,
+                            ImVec2(fp0.x + 11.0f * s, fp0.y + filterBoxH * 0.5f), 10.5f * s,
+                            vitro::colU32(pal.iconMuted));
+
+      if (vitro::gFonts.regular) ImGui::PushFont(vitro::gFonts.regular, 11.0f);
+      const float filtPadY = std::max(0.0f, (filterBoxH - ImGui::GetFontSize()) * 0.5f);
+      ImGui::SetCursorScreenPos(ImVec2(fp0.x + 21.0f * s, fp0.y));
+      ImGui::PushItemWidth((fp1.x - fp0.x) - 25.0f * s);
+      ImGui::PushStyleColor(ImGuiCol_FrameBg, ImVec4(0, 0, 0, 0));
+      ImGui::PushStyleColor(ImGuiCol_FrameBgHovered, ImVec4(0, 0, 0, 0));
+      ImGui::PushStyleColor(ImGuiCol_FrameBgActive, ImVec4(0, 0, 0, 0));
+      ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(2.0f, filtPadY));
       if (gState.focusFilterNextFrame) {
         ImGui::SetKeyboardFocusHere();
         gState.focusFilterNextFrame = false;
@@ -911,9 +1426,10 @@ void drawRightSidebar(float winW, float winH, float visibleWidth, const vitro::U
       ImGui::InputTextWithHint("##layer_filter", vitro::tr(vitro::StrId::FilterLayersHint),
                                gState.filterBuf, sizeof(gState.filterBuf));
       ImGui::PopStyleVar();
-      if (vitro::gFonts.regular) ImGui::PopFont();
+      ImGui::PopStyleColor(3);
       ImGui::PopItemWidth();
-      listTopY += filterH;
+      if (vitro::gFonts.regular) ImGui::PopFont();
+      listTopY = fp1.y + std::round(6.0f * s);
     }
 
     // Scrollable ultra-compact flat layer list (23px*s per row, zero color bars, zero eye column!)
@@ -922,6 +1438,8 @@ void drawRightSidebar(float winW, float winH, float visibleWidth, const vitro::U
 
     int removeIdx = -1;
     int soloIdx = -1;
+    int downloadIdx = -1;
+    int cancelDlIdx = -1;
 
     if (ImGui::BeginChild("##LayersScroll", ImVec2(curSidebarW - 1.0f, listAvailH), false)) {
       if (gState.items.empty()) {
@@ -943,7 +1461,8 @@ void drawRightSidebar(float winW, float winH, float visibleWidth, const vitro::U
           ImGui::PushID(i);
           ImVec2 rowPos = ImGui::GetCursorScreenPos();
           ImVec2 rowEnd(rowPos.x + innerW, rowPos.y + rowH);
-          bool isSel = (gState.selectedIndex == i);
+          bool loaded = isEntryLoaded(item);
+          bool isSel = loaded && (gState.selectedIndex == i);
 
           ImVec2 mp = ImGui::GetIO().MousePos;
           bool rowHovered = ImGui::IsWindowHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem) &&
@@ -958,9 +1477,153 @@ void drawRightSidebar(float winW, float winH, float visibleWidth, const vitro::U
             cdl->AddRectFilled(rowPos, rowEnd, vitro::colU32(pal.rowHoverBg));
           }
 
-          // 1. Clickable Solid/Hollow Geometry Icon
           const float iconBtnX = rowPos.x + 8.0f * s;
           const float iconBtnW = std::round(20.0f * s);
+          const float rowPillW = std::round(38.0f * s);
+          const float rowPillH = std::round(16.0f * s);
+          const float pillXPos = rowEnd.x - rowPillW - 8.0f * s;
+          const float actBtn = std::round(18.0f * s);
+          const float actStep = std::round(20.0f * s);
+          const float actY = rowPos.y + (rowH - actBtn) * 0.5f;
+
+          if (!loaded) {
+            // ==================== LAZY REMOTE UNLOADED / DOWNLOADING ROW ====================
+            // Visually distinct from loaded layers' opacity scrubber pill:
+            // - Unloaded: hollow icon + borderless muted file size + subtle download arrow (no pill!)
+            // - Downloading: animated teal-emerald spinner + bottom 2px progress hairline + borderless "↓ 68%"
+            bool isDl = (item.remoteState == RemoteLoadState::Downloading);
+            bool isFail = (item.remoteState == RemoteLoadState::Failed);
+            ImVec2 iconCenter(iconBtnX + iconBtnW * 0.5f, rowPos.y + rowH * 0.5f);
+
+            if (isDl) {
+              // Smooth spinning arc indicator (luminous sky-cyan #38BDF8)
+              const ImU32 spinCol = gState.darkMode ? IM_COL32(56, 189, 248, 240)
+                                                    : IM_COL32(37, 99, 235, 240);
+              float spinR = 4.6f * s;
+              float a0 = static_cast<float>(nowSeconds() * 5.2);
+              cdl->PathClear();
+              cdl->PathArcTo(iconCenter, spinR, a0, a0 + 4.2f, 18);
+              cdl->PathStroke(spinCol, ImDrawFlags_None, std::max(1.3f, 1.45f * s));
+
+              // Sleek inset rounded gradient progress bar cleanly positioned below the filename
+              // (disappears automatically the moment loading finishes!)
+              float smoothFrac =
+                  gState.snapAnimations
+                      ? std::clamp(item.downloadProgress, 0.06f, 1.0f)
+                      : vitro::smoothAnim(ImGui::GetID("##dl_bar_anim"),
+                                          std::clamp(item.downloadProgress, 0.06f, 1.0f), 14.0f);
+              float barX0 = rowPos.x + 10.0f * s;
+              float barX1 = rowEnd.x - 10.0f * s;
+              float barW = std::max(20.0f, barX1 - barX0);
+              float barH = 2.4f;
+              float barY0 = rowEnd.y - barH - 0.8f;
+              float barY1 = barY0 + barH;
+              float fillX1 = barX0 + barW * smoothFrac;
+
+              // Recessed rounded track
+              cdl->AddRectFilled(ImVec2(barX0, barY0), ImVec2(barX1, barY1),
+                                 vitro::colU32(pal.divider, 0.65f), barH * 0.5f);
+
+              // Subtle luminous glow halo beneath active bar
+              ImU32 colL = gState.darkMode ? IM_COL32(91, 124, 250, 245) : IM_COL32(59, 102, 245, 245);
+              ImU32 colR = gState.darkMode ? IM_COL32(56, 189, 248, 255) : IM_COL32(14, 165, 233, 255);
+              ImU32 glowCol = gState.darkMode ? IM_COL32(56, 189, 248, 52) : IM_COL32(59, 102, 245, 38);
+              cdl->AddRectFilled(ImVec2(barX0, barY0 - 1.0f), ImVec2(fillX1, barY1 + 1.0f),
+                                 glowCol, barH);
+              // Smooth indigo -> sky-cyan gradient fill
+              cdl->AddRectFilledMultiColor(ImVec2(barX0, barY0), ImVec2(fillX1, barY1), colL, colR,
+                                           colR, colL);
+              // Crisp luminous leading-edge cap
+              cdl->AddCircleFilled(ImVec2(fillX1, (barY0 + barY1) * 0.5f), barH * 0.62f,
+                                   gState.darkMode ? IM_COL32(165, 232, 255, 255)
+                                                   : IM_COL32(56, 189, 248, 255),
+                                   10);
+            } else {
+              vitro::IconKind gIcon = (item.kind == GeometryKind::PointCloud)
+                                          ? vitro::IconKind::PointsHidden
+                                          : vitro::IconKind::MeshHidden;
+              ImVec4 icCol = isFail ? pal.danger : (rowHovered ? pal.accent : pal.iconHidden);
+              vitro::drawVectorIcon(cdl, gIcon, iconCenter, 11.5f * s, vitro::colU32(icCol));
+            }
+
+            float rightEdgeForText = rowEnd.x - 10.0f * s;
+
+            if (isDl) {
+              // Far right: hover cancel [x], else borderless teal download percentage
+              if (rowHovered) {
+                float cx = rowEnd.x - actBtn - 8.0f * s;
+                ImGui::SetCursorScreenPos(ImVec2(cx, actY));
+                if (vitro::iconButton("##row_cancel_dl", vitro::IconKind::CloseX, actBtn, actBtn,
+                                      9.0f * s, pal, false, true,
+                                      vitro::tr(vitro::StrId::RemoteCancelDownloadTip))) {
+                  cancelDlIdx = i;
+                }
+                rightEdgeForText = cx - 6.0f * s;
+              } else {
+                char pctBuf[16];
+                std::snprintf(pctBuf, sizeof(pctBuf), "%d%%",
+                              static_cast<int>(std::round(item.downloadProgress * 100.0f)));
+                if (vitro::gFonts.mono) ImGui::PushFont(vitro::gFonts.mono, 10.0f);
+                ImVec2 psz = ImGui::CalcTextSize(pctBuf);
+                float px = rowEnd.x - psz.x - 10.0f * s;
+                const ImU32 dlTxtCol = gState.darkMode ? IM_COL32(115, 208, 252, 235)
+                                                       : IM_COL32(37, 99, 235, 235);
+                cdl->AddText(ImVec2(px, rowPos.y + (rowH - psz.y) * 0.5f - 1.0f), dlTxtCol, pctBuf);
+                if (vitro::gFonts.mono) ImGui::PopFont();
+                rightEdgeForText = px - 6.0f * s;
+              }
+            } else {
+              // Far right: subtle download tray icon + borderless muted file size (zero pill box!)
+              float dlIconX = rowEnd.x - 14.0f * s;
+              vitro::drawVectorIcon(
+                  cdl, vitro::IconKind::DownloadAllMini, ImVec2(dlIconX, rowPos.y + rowH * 0.5f),
+                  9.5f * s,
+                  vitro::colU32(isFail ? pal.danger : (rowHovered ? pal.accent : pal.iconHidden)));
+              rightEdgeForText = dlIconX - 10.0f * s;
+
+              if (item.remoteSize > 0) {
+                std::string szStr = vitro::formatByteSize(item.remoteSize);
+                if (vitro::gFonts.mono) ImGui::PushFont(vitro::gFonts.mono, 9.8f);
+                ImVec2 ssz = ImGui::CalcTextSize(szStr.c_str());
+                float sx = rightEdgeForText - ssz.x;
+                cdl->AddText(ImVec2(sx, rowPos.y + (rowH - ssz.y) * 0.5f),
+                             vitro::colU32(pal.textMuted, rowHovered ? 0.95f : 0.72f),
+                             szStr.c_str());
+                if (vitro::gFonts.mono) ImGui::PopFont();
+                rightEdgeForText = sx - 8.0f * s;
+              }
+            }
+
+            // Clicking anywhere on an unloaded/failed remote row triggers async on-demand download!
+            float clickW = std::max(24.0f, rightEdgeForText - rowPos.x + (isDl ? 0.0f : (rowEnd.x - rightEdgeForText)));
+            ImGui::SetCursorScreenPos(rowPos);
+            if (ImGui::InvisibleButton("##lazy_dl_row", ImVec2(clickW, rowH))) {
+              if (!isDl) downloadIdx = i;
+            }
+            if (ImGui::IsItemHovered()) ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+            if (!isDl) {
+              vitro::showDelayedTooltip(vitro::tr(vitro::StrId::RemoteClickToLoadTip),
+                                        item.filepath.c_str(), pal);
+            }
+
+            float nameX = iconBtnX + iconBtnW + 3.0f * s;
+            if (vitro::gFonts.regular) ImGui::PushFont(vitro::gFonts.regular, 11.5f);
+            ImVec4 nameCol =
+                isFail ? pal.danger : (isDl || rowHovered ? pal.textSecondary : pal.textMuted);
+            ImVec2 ts = ImGui::CalcTextSize(item.name.c_str());
+            ImVec4 clipRect(nameX, rowPos.y, rightEdgeForText, rowEnd.y);
+            cdl->AddText(ImGui::GetFont(), ImGui::GetFontSize(),
+                         ImVec2(nameX, rowPos.y + (rowH - ts.y) * 0.5f), vitro::colU32(nameCol),
+                         item.name.c_str(), nullptr, 0.0f, &clipRect);
+            if (vitro::gFonts.regular) ImGui::PopFont();
+
+            ImGui::SetCursorScreenPos(ImVec2(rowPos.x, rowPos.y + rowH));
+            ImGui::PopID();
+            continue;
+          }
+
+          // ==================== LOADED LAYER ROW (LOCAL OR REMOTE) ====================
+          // 1. Clickable Solid/Hollow Geometry Icon
           ImGui::SetCursorScreenPos(ImVec2(iconBtnX, rowPos.y + 1.5f));
           bool iconClicked = ImGui::InvisibleButton("##vis_icon", ImVec2(iconBtnW, rowH - 3.0f));
           bool iconHov = ImGui::IsItemHovered();
@@ -992,9 +1655,6 @@ void drawRightSidebar(float winW, float winH, float visibleWidth, const vitro::U
                                 11.5f * s, vitro::colU32(gIconCol));
 
           // 2. Right-side inline Opacity Scrubber Pill
-          const float rowPillW = std::round(38.0f * s);
-          const float rowPillH = std::round(16.0f * s);
-          const float pillXPos = rowEnd.x - rowPillW - 8.0f * s;
           ImGui::SetCursorScreenPos(ImVec2(pillXPos, rowPos.y + (rowH - rowPillH) * 0.5f));
           if (vitro::opacityScrubberPill("##row_op", &item.opacity, rowPillW, rowPillH, pal,
                                          !item.visible)) {
@@ -1004,9 +1664,6 @@ void drawRightSidebar(float winW, float winH, float visibleWidth, const vitro::U
           // 3. Progressive-disclosure quick actions right before the opacity pill
           float rightEdgeForText = pillXPos - 6.0f * s;
           bool showQuickActions = (isSel || rowHovered);
-          const float actBtn = std::round(18.0f * s);
-          const float actStep = std::round(20.0f * s);
-          const float actY = rowPos.y + (rowH - actBtn) * 0.5f;
           if (showQuickActions) {
             float ax = pillXPos - actStep - 2.0f * s;
             ImGui::SetCursorScreenPos(ImVec2(ax, actY));
@@ -1063,10 +1720,15 @@ void drawRightSidebar(float winW, float winH, float visibleWidth, const vitro::U
           ImGui::SetCursorScreenPos(ImVec2(rowPos.x, rowPos.y + rowH));
           ImGui::PopID();
         }
+        ImGui::Dummy(ImVec2(0.0f, 4.0f * s));
       }
     }
     ImGui::EndChild();
 
+    if (downloadIdx >= 0) startDownloadForItem(downloadIdx);
+    if (cancelDlIdx >= 0 && gState.items[cancelDlIdx].downloadTaskId != 0) {
+      gState.sshClient.cancelDownload(gState.items[cancelDlIdx].downloadTaskId);
+    }
     if (soloIdx >= 0) toggleSoloItem(soloIdx);
     if (removeIdx >= 0) removeItemAt(removeIdx);
 
@@ -1100,7 +1762,8 @@ void drawRightSidebar(float winW, float winH, float visibleWidth, const vitro::U
     if (vitro::gFonts.regular) ImGui::PopFont();
 
     SceneEntry* sel = (gState.selectedIndex >= 0 &&
-                       gState.selectedIndex < static_cast<int>(gState.items.size()))
+                       gState.selectedIndex < static_cast<int>(gState.items.size()) &&
+                       isEntryLoaded(gState.items[gState.selectedIndex]))
                           ? &gState.items[gState.selectedIndex]
                           : nullptr;
 
@@ -1381,7 +2044,8 @@ void drawViewportHud(float winH, const vitro::UiPalette& pal) {
     ImU32 txtCol = vitro::colU32(pal.hudText);
     ImU32 dotCol = vitro::colU32(pal.hudText, 0.55f);
 
-    if (gState.selectedIndex >= 0 && gState.selectedIndex < static_cast<int>(gState.items.size())) {
+    if (gState.selectedIndex >= 0 && gState.selectedIndex < static_cast<int>(gState.items.size()) &&
+        isEntryLoaded(gState.items[gState.selectedIndex])) {
       const auto& sel = gState.items[gState.selectedIndex];
       std::vector<std::string> parts;
       parts.push_back(sel.name);
@@ -1438,6 +2102,7 @@ void renderVitroUI() {
     gState.nativeChromeConfigured = true;
   }
 
+  pollRemoteAsyncTasks();
   handleKeyboardShortcuts();
 
   const vitro::UiPalette& pal = vitro::getPalette(gState.darkMode);
@@ -1677,6 +2342,97 @@ int runEndToEndTests(const std::vector<std::string>& paths) {
   ok &= check(!gState.settingsUi.isOpen,
               "Settings modal renders all 5 categories and bilingual search without error");
 
+  // 11e. Remote SSH feature flag (default OFF), collapsible host tree, and lazy remote layer rendering
+  ok &= check(!gState.settings.enableRemoteSsh && !gState.settings.autoImportRemoteFolder,
+              "Remote SSH and Auto-Import default to OFF");
+  gState.settings.enableRemoteSsh = true;
+  gState.remoteUi.hostsLoaded = true;
+  gState.remoteUi.hosts = {
+      {"dev", true, true, {"/workspace/personal/ycli/dataset/v0_visual_review", "/root"}},
+      {"claude", true, false, {"/home/jovyan/ycli"}},
+  };
+  gState.activeSidebarTab = 1;
+  polyscope::frameTick();
+  gState.remoteUi.pickerHost = "dev";
+  std::strncpy(gState.remoteUi.pickerPathBuf, "~", sizeof(gState.remoteUi.pickerPathBuf) - 1);
+  gState.remoteUi.browsingSubdirs = true;
+  gState.remoteUi.browseCurrentPath = "/home/user";
+  gState.remoteUi.browseSubdirs = {"meshes", "contours"};
+  polyscope::frameTick();
+  gState.remoteUi.pickerHost.clear();
+  gState.remoteUi.browsingSubdirs = false;
+  gState.remoteUi.hosts[0].expanded = false; // fold dev
+  polyscope::frameTick();
+  gState.activeSidebarTab = 0;
+  gState.settings.enableRemoteSsh = false;
+  polyscope::frameTick();
+  ok &= check(gState.activeSidebarTab == 0 && !gState.settings.enableRemoteSsh,
+              "Remote SSH explorer tree & fold/unfold tick cleanly and hide when disabled");
+
+  // 11f. Remote folder history save/load round-trip persistence (regression test!)
+  {
+    fs::path tmpHist = fs::temp_directory_path() / "vitromesh_e2e_remote_history.json";
+    std::vector<vitro::RemoteHostRecord> toSave = {
+        {"dev",
+         true,
+         true,
+         {"/workspace/personal/ycli/repro_01a2c132/test_01a2c601_meshes",
+          "/workspace/personal/ycli/dataset/v0_visual_review"}},
+        {"claude", true, false, {"/home/jovyan/ycli"}},
+        {"gpu-box", false, true, {"/data/models with space"}},
+    };
+    bool savedOk = vitro::saveRemoteHostHistoryToFile(tmpHist.u8string(), toSave);
+    auto reloaded =
+        vitro::loadRemoteHostHistoryFromFile(tmpHist.u8string(), {"dev", "claude", "mf3"});
+    std::error_code ec;
+    fs::remove(tmpHist, ec);
+
+    bool histMatch = savedOk && reloaded.size() == 4 && reloaded[0].name == "dev" &&
+                     reloaded[0].expanded && reloaded[0].recentFolders.size() == 2 &&
+                     reloaded[0].recentFolders[0] ==
+                         "/workspace/personal/ycli/repro_01a2c132/test_01a2c601_meshes" &&
+                     reloaded[0].recentFolders[1] ==
+                         "/workspace/personal/ycli/dataset/v0_visual_review" &&
+                     reloaded[1].name == "claude" && !reloaded[1].expanded &&
+                     reloaded[1].recentFolders.size() == 1 &&
+                     reloaded[1].recentFolders[0] == "/home/jovyan/ycli" &&
+                     reloaded[2].name == "mf3" && reloaded[2].recentFolders.empty() &&
+                     reloaded[3].name == "gpu-box" && !reloaded[3].fromSshConfig &&
+                     reloaded[3].recentFolders.size() == 1 &&
+                     reloaded[3].recentFolders[0] == "/data/models with space";
+    ok &= check(histMatch,
+                "Remote SSH host history save/load round-trip preserves folders, fold state & custom hosts");
+  }
+
+  // 11g. Remote path Tab auto-completion logic (split, single match, LCP, hidden dotfiles, async apply)
+  {
+    auto sp1 = vitro::splitRemotePathForCompletion("/workspace/personal/ycli/rep");
+    ok &= check(sp1.parentDir == "/workspace/personal/ycli" && sp1.prefix == "rep",
+                "Tab completion splits parentDir and prefix cleanly");
+
+    std::vector<std::string> dirs = {".cache", "repro_01a2c132", "test_a", "test_b", "work"};
+    auto cSingle = vitro::computeRemotePathCompletion(sp1, dirs);
+    ok &= check(cSingle.exactSingle && cSingle.matches.size() == 1 &&
+                    cSingle.completedPath == "/workspace/personal/ycli/repro_01a2c132/",
+                "Tab completion uniquely completes single match with trailing slash");
+
+    auto spLcp = vitro::splitRemotePathForCompletion("/workspace/personal/ycli/t");
+    auto cMulti = vitro::computeRemotePathCompletion(spLcp, dirs);
+    ok &= check(!cMulti.exactSingle && cMulti.matches.size() == 2 &&
+                    cMulti.completedPath == "/workspace/personal/ycli/test_",
+                "Tab completion extends multiple matches to longest common prefix");
+
+    auto spEmpty = vitro::splitRemotePathForCompletion("~/");
+    auto cHidden = vitro::computeRemotePathCompletion(spEmpty, dirs);
+    ok &= check(cHidden.matches.size() == 4,
+                "Tab completion hides dotfiles unless prefix starts with '.'");
+
+    auto spDot = vitro::splitRemotePathForCompletion("~/.c");
+    auto cDot = vitro::computeRemotePathCompletion(spDot, dirs);
+    ok &= check(cDot.exactSingle && cDot.completedPath == "~/.cache/",
+                "Tab completion completes hidden dotfiles when prefix starts with '.'");
+  }
+
   // 12. Theme toggle Dark <-> Light + Sidebar collapse/expand + Filter matching
   toggleTheme();
   ok &= check(!gState.darkMode &&
@@ -1826,8 +2582,74 @@ int runVisualCapture(const std::vector<std::string>& paths, const std::string& o
 
   gState.settings.uiScale = 1.0f;
   applyThemeFromSettings();
+
+  // 8. Remote SSH Tab (VS Code collapsible host tree, Dark CN)
+  gState.settings.language = vitro::LanguagePref::ZhCN;
+  applyLanguageFromSettings();
+  gState.settings.theme = vitro::ThemePref::Dark;
+  gState.settings.enableRemoteSsh = true;
+  applyThemeFromSettings();
+  gState.settingsUi.isOpen = false;
+  gState.sidebarOpen = true;
+  gState.remoteUi.hostsLoaded = true;
+  gState.remoteUi.activeRemoteHost = "dev";
+  gState.remoteUi.activeRemoteFolder = "/workspace/personal/ycli/dataset/v0_visual_review";
+  gState.remoteUi.hosts = {
+      {"dev",
+       true,
+       true,
+       {"/workspace/personal/ycli/dataset/v0_visual_review",
+        "/workspace/personal/ycli/dataset/implant_component_library",
+        "/workspace/personal/lfz/implant_database",
+        "/workspace/personal/ycli/dataset/bridge-dev-4e4ff42b"}},
+      {"claude", true, false, {"/home/jovyan/ycli"}},
+      {"mf3", true, false, {}},
+      {"mf2", true, false, {}},
+      {"data1", true, false, {}},
+      {"spark", true, false, {}},
+  };
+  gState.activeSidebarTab = 1;
+  settleAndSnap("08_remote_ssh_tree_zh.png", 6);
+
+  // 9. Lazy Remote Layers Tab after opening remote folder (Loaded + Downloading + Unloaded!)
+  gState.activeSidebarTab = 0;
+  {
+    SceneEntry dlItem;
+    dlItem.name = "klein_bottle_smooth.ply";
+    dlItem.filepath = "ssh://dev/workspace/personal/ycli/dataset/v0_visual_review/klein_bottle_smooth.ply";
+    dlItem.isRemote = true;
+    dlItem.remoteHost = "dev";
+    dlItem.remoteSize = 1245184;
+    dlItem.remoteState = RemoteLoadState::Downloading;
+    dlItem.downloadProgress = 0.68f;
+    dlItem.visible = false;
+    gState.items.push_back(dlItem);
+
+    SceneEntry un1;
+    un1.name = "crown_FDI11_outer.ply";
+    un1.filepath = "ssh://dev/workspace/personal/ycli/dataset/v0_visual_review/crown_FDI11_outer.ply";
+    un1.isRemote = true;
+    un1.remoteHost = "dev";
+    un1.remoteSize = 2516582;
+    un1.remoteState = RemoteLoadState::Unloaded;
+    un1.visible = false;
+    gState.items.push_back(un1);
+
+    SceneEntry un2;
+    un2.name = "scan_points_upper.xyz";
+    un2.filepath = "ssh://dev/workspace/personal/ycli/dataset/v0_visual_review/scan_points_upper.xyz";
+    un2.isRemote = true;
+    un2.remoteHost = "dev";
+    un2.remoteSize = 58368;
+    un2.kind = GeometryKind::PointCloud;
+    un2.remoteState = RemoteLoadState::Unloaded;
+    un2.visible = false;
+    gState.items.push_back(un2);
+  }
+  settleAndSnap("09_remote_lazy_layers_zh.png", 6);
+
   polyscope::shutdown();
-  std::cout << "[CAPTURE-UI] Saved 7 visual audit screenshots to " << outDir << std::endl;
+  std::cout << "[CAPTURE-UI] Saved 9 visual audit screenshots to " << outDir << std::endl;
   return 0;
 }
 
@@ -1860,6 +2682,8 @@ int main(int argc, char** argv) {
   bool cliHasLang = false;
   vitro::LanguagePref cliLang = vitro::LanguagePref::Auto;
   std::string captureUiDir;
+  std::string testSshHost;
+  std::string testSshDir;
 
   for (int i = 1; i < argc; ++i) {
     std::string arg = argv[i];
@@ -1871,6 +2695,9 @@ int main(int argc, char** argv) {
       headlessVerify = true;
     } else if (arg == "--e2e-test") {
       e2eTest = true;
+    } else if (arg == "--test-ssh" && i + 2 < argc) {
+      testSshHost = argv[++i];
+      testSshDir = argv[++i];
     } else if (arg == "--light") {
       cliForceLight = true;
     } else if (arg == "--lang" && i + 1 < argc) {
@@ -1892,6 +2719,52 @@ int main(int argc, char** argv) {
     } else {
       initialPaths.push_back(arg);
     }
+  }
+
+  if (!testSshHost.empty()) {
+    vitro::RemoteSshClient client;
+    auto t0 = std::chrono::steady_clock::now();
+    client.requestListFolder(testSshHost, testSshDir, 0);
+    while (client.hasActiveListings()) {
+      std::this_thread::sleep_for(std::chrono::milliseconds(15));
+    }
+    auto resList = client.pollListings();
+    if (resList.empty() || !resList[0].listing.ok) {
+      std::cerr << "[SSH-TEST FAIL] "
+                << (resList.empty() ? "No result" : resList[0].listing.error) << std::endl;
+      return 1;
+    }
+    auto& ls = resList[0].listing;
+    double lsMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+    std::cout << "[SSH-TEST] Listed " << ls.host << ":" << ls.resolvedPath << " in " << lsMs
+              << " ms (" << ls.subdirs.size() << " subdirs, " << ls.files.size() << " mesh files)"
+              << std::endl;
+    if (!ls.files.empty()) {
+      const auto& f = ls.files[0];
+      auto t1 = std::chrono::steady_clock::now();
+      client.requestDownloadFile(ls.host, f.fullPath, f.sizeBytes, f.mtimeSec);
+      while (client.hasActiveDownloads()) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(15));
+      }
+      auto dls = client.pollDownloads();
+      if (dls.empty() || !dls[0].result.ok) {
+        std::cerr << "[SSH-TEST FAIL] Download: "
+                  << (dls.empty() ? "No result" : dls[0].result.error) << std::endl;
+        return 1;
+      }
+      double dlMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t1).count();
+      MeshData md;
+      std::string err;
+      if (!loadMeshFile(dls[0].result.localCachePath, md, err)) {
+        std::cerr << "[SSH-TEST FAIL] Parse: " << err << std::endl;
+        return 1;
+      }
+      std::cout << "[SSH-TEST PASS] Downloaded & parsed '" << f.name << "' (fromCache="
+                << (dls[0].result.fromCache ? "yes" : "no") << ", " << dlMs
+                << " ms): V=" << md.vertices.size() << ", F=" << md.faces.size()
+                << ", E=" << md.edges.size() << std::endl;
+    }
+    return 0;
   }
 
   // Load persisted settings for interactive runs; keep deterministic defaults in test/capture modes

@@ -17,6 +17,8 @@ struct AppSettings {
   float uiScale = 1.0f; // 0.85 .. 1.30 (step 0.05)
   bool autoResetCameraOnLoad = true;
   bool defaultSidebarOpen = true;
+  bool enableRemoteSsh = false;        // default OFF
+  bool autoImportRemoteFolder = false; // default OFF (lazy on-demand load on click)
 
   // Viewport & Rendering
   int oitMode = 0;         // 0: Depth Peel (Pretty), 1: Fast (Simple), 2: Off (None)

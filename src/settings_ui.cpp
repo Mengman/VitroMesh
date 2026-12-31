@@ -299,13 +299,14 @@ void drawSettingsModal(float winW, float winH, bool darkMode, const UiPalette& p
                    ImVec2(searchP0.x + 12.0f * s, searchP0.y + searchH * 0.5f), 10.5f * s,
                    colU32(pal.iconMuted));
 
-    ImGui::SetCursorScreenPos(ImVec2(searchP0.x + 22.0f * s, searchP0.y + 2.0f * s));
-    ImGui::PushItemWidth(searchW - 26.0f * s);
     if (gFonts.regular) ImGui::PushFont(gFonts.regular, 11.0f);
+    const float searchPadY = std::max(0.0f, (searchH - ImGui::GetFontSize()) * 0.5f);
+    ImGui::SetCursorScreenPos(ImVec2(searchP0.x + 22.0f * s, searchP0.y));
+    ImGui::PushItemWidth(searchW - 26.0f * s);
     ImGui::PushStyleColor(ImGuiCol_FrameBg, ImVec4(0, 0, 0, 0));
     ImGui::PushStyleColor(ImGuiCol_FrameBgHovered, ImVec4(0, 0, 0, 0));
     ImGui::PushStyleColor(ImGuiCol_FrameBgActive, ImVec4(0, 0, 0, 0));
-    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(2.0f, 3.0f * s));
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(2.0f, searchPadY));
     if (uiState.focusSearchNextFrame) {
       ImGui::SetKeyboardFocusHere();
       uiState.focusSearchNextFrame = false;
@@ -458,7 +459,13 @@ void drawSettingsModal(float winW, float winH, bool darkMode, const UiPalette& p
                                         StrId::SetAutoResetCamDesc, "camera reset auto 相机 视角");
         bool mSide = matchesSettingQuery(qLower, StrId::SetDefaultSidebarTitle,
                                          StrId::SetDefaultSidebarDesc, "sidebar layers 侧栏 图层");
-        if (isSearching && (mLang || mTheme || mScale || mCam || mSide)) {
+        bool mRem = matchesSettingQuery(qLower, StrId::SetEnableRemoteTitle,
+                                        StrId::SetEnableRemoteDesc, "ssh remote server 远程 服务器");
+        bool mAutoRem =
+            settings.enableRemoteSsh &&
+            matchesSettingQuery(qLower, StrId::SetAutoImportRemoteTitle,
+                                StrId::SetAutoImportRemoteDesc, "ssh remote auto import 远程 自动 导入");
+        if (isSearching && (mLang || mTheme || mScale || mCam || mSide || mRem || mAutoRem)) {
           drawSearchCategoryBanner(cdl, rowX, rowW, s, pal, StrId::CatGeneral);
         }
 
@@ -529,12 +536,39 @@ void drawSettingsModal(float winW, float winH, bool darkMode, const UiPalette& p
 
         if (mSide) {
           matchCount++;
+          drawSettingRow(cdl, rowX, rowW, s, pal, StrId::SetDefaultSidebarTitle,
+                         StrId::SetDefaultSidebarDesc, toggleW + 4.0f,
+                         [&](float cx, float y, float rh) {
+                           ImGui::SetCursorScreenPos(ImVec2(cx + 2.0f, y + (rh - toggleH) * 0.5f));
+                           if (macToggleSwitch("##set_defsidebar", &settings.defaultSidebarOpen,
+                                               pal)) {
+                             if (cbs.onDefaultsChanged) cbs.onDefaultsChanged();
+                           }
+                         });
+        }
+
+        if (mRem) {
+          matchCount++;
           drawSettingRow(
-              cdl, rowX, rowW, s, pal, StrId::SetDefaultSidebarTitle, StrId::SetDefaultSidebarDesc,
+              cdl, rowX, rowW, s, pal, StrId::SetEnableRemoteTitle, StrId::SetEnableRemoteDesc,
               toggleW + 4.0f,
               [&](float cx, float y, float rh) {
                 ImGui::SetCursorScreenPos(ImVec2(cx + 2.0f, y + (rh - toggleH) * 0.5f));
-                if (macToggleSwitch("##set_defsidebar", &settings.defaultSidebarOpen, pal)) {
+                if (macToggleSwitch("##set_enableremote", &settings.enableRemoteSsh, pal)) {
+                  if (cbs.onDefaultsChanged) cbs.onDefaultsChanged();
+                }
+              },
+              mAutoRem || isSearching);
+        }
+
+        if (mAutoRem) {
+          matchCount++;
+          drawSettingRow(
+              cdl, rowX, rowW, s, pal, StrId::SetAutoImportRemoteTitle,
+              StrId::SetAutoImportRemoteDesc, toggleW + 4.0f,
+              [&](float cx, float y, float rh) {
+                ImGui::SetCursorScreenPos(ImVec2(cx + 2.0f, y + (rh - toggleH) * 0.5f));
+                if (macToggleSwitch("##set_autoremote", &settings.autoImportRemoteFolder, pal)) {
                   if (cbs.onDefaultsChanged) cbs.onDefaultsChanged();
                 }
               },
@@ -911,7 +945,7 @@ void drawSettingsModal(float winW, float winH, bool darkMode, const UiPalette& p
         ImGui::SetCursorScreenPos(ImVec2(rowX, p.y + 66.0f * s));
 
 #ifndef VITROMESH_VERSION
-#define VITROMESH_VERSION "0.1.0"
+#define VITROMESH_VERSION "0.2.0"
 #endif
         drawAboutInfoRow(cdl, rowX, rowW, s, pal, tr(StrId::AboutVersionLabel), VITROMESH_VERSION,
                          true);

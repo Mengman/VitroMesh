@@ -219,7 +219,7 @@ std::tuple<ImFont*, ImFont*> loadVitroFonts(ImFontAtlas* atlas) {
     cjkCfg.FontNo = cjkFontIdx;
     cjkCfg.OversampleH = 2;
     cjkCfg.OversampleV = 2;
-    cjkCfg.GlyphOffset = ImVec2(0.0f, 0.5f);
+    cjkCfg.GlyphOffset = ImVec2(0.0f, -0.75f);
     atlas->AddFontFromFileTTF(cjkFontPath.c_str(), 13.0f, &cjkCfg);
   }
 
@@ -233,7 +233,7 @@ std::tuple<ImFont*, ImFont*> loadVitroFonts(ImFontAtlas* atlas) {
     cjkMonoCfg.FontNo = cjkFontIdx;
     cjkMonoCfg.OversampleH = 2;
     cjkMonoCfg.OversampleV = 2;
-    cjkMonoCfg.GlyphOffset = ImVec2(0.0f, 0.5f);
+    cjkMonoCfg.GlyphOffset = ImVec2(0.0f, -0.65f);
     atlas->AddFontFromFileTTF(cjkFontPath.c_str(), 11.5f, &cjkMonoCfg);
   }
 

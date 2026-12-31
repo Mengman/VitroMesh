@@ -337,6 +337,105 @@ void drawVectorIcon(ImDrawList* dl, IconKind kind, ImVec2 c, float s, ImU32 col,
     }
     break;
   }
+
+  case IconKind::LayersTab: {
+    float dx = r * 0.90f;
+    ImVec2 top[4] = {{c.x, c.y - r * 0.72f}, {c.x + dx, c.y - r * 0.30f},
+                     {c.x, c.y + r * 0.12f}, {c.x - dx, c.y - r * 0.30f}};
+    dl->AddConvexPolyFilled(top, 4, col);
+    ImVec2 mid[3] = {{c.x - dx, c.y + r * 0.14f}, {c.x, c.y + r * 0.56f},
+                     {c.x + dx, c.y + r * 0.14f}};
+    dl->AddPolyline(mid, 3, col, ImDrawFlags_None, std::max(1.3f, r * 0.20f));
+    ImVec2 bot[3] = {{c.x - dx, c.y + r * 0.48f}, {c.x, c.y + r * 0.90f},
+                     {c.x + dx, c.y + r * 0.48f}};
+    dl->AddPolyline(bot, 3, col, ImDrawFlags_None, std::max(1.3f, r * 0.20f));
+    break;
+  }
+
+  case IconKind::RemoteSshTab: {
+    float w = r * 0.96f;
+    float h = r * 0.70f;
+    float t = std::max(1.3f, r * 0.19f);
+    ImVec2 p0(c.x - w, c.y - h - r * 0.10f);
+    ImVec2 p1(c.x + w, c.y + h * 0.72f);
+    dl->AddRect(p0, p1, col, 2.0f, 0, t);
+    dl->AddLine({c.x, p1.y}, {c.x, c.y + r * 0.88f}, col, t);
+    dl->AddLine({c.x - w * 0.48f, c.y + r * 0.88f}, {c.x + w * 0.48f, c.y + r * 0.88f}, col, t);
+    float sy = (p0.y + p1.y) * 0.5f;
+    ImVec2 chev[3] = {{c.x - w * 0.45f, sy - r * 0.22f}, {c.x - w * 0.15f, sy},
+                      {c.x - w * 0.45f, sy + r * 0.22f}};
+    dl->AddPolyline(chev, 3, col, ImDrawFlags_None, t * 0.95f);
+    dl->AddLine({c.x + w * 0.05f, sy + r * 0.20f}, {c.x + w * 0.45f, sy + r * 0.20f}, col,
+                t * 0.95f);
+    break;
+  }
+
+  case IconKind::ServerMini: {
+    float w = r * 0.88f;
+    float h = r * 0.64f;
+    float t = std::max(1.1f, r * 0.20f);
+    ImVec2 p0(c.x - w, c.y - h - r * 0.08f);
+    ImVec2 p1(c.x + w, c.y + h * 0.65f);
+    dl->AddRect(p0, p1, col, 1.6f, 0, t);
+    dl->AddLine({c.x, p1.y}, {c.x, c.y + r * 0.82f}, col, t);
+    dl->AddLine({c.x - w * 0.45f, c.y + r * 0.82f}, {c.x + w * 0.45f, c.y + r * 0.82f}, col, t);
+    break;
+  }
+
+  case IconKind::ChevronRight: {
+    float t = std::max(1.2f, r * 0.26f);
+    ImVec2 pts[3] = {{c.x - r * 0.28f, c.y - r * 0.58f}, {c.x + r * 0.34f, c.y},
+                     {c.x - r * 0.28f, c.y + r * 0.58f}};
+    dl->AddPolyline(pts, 3, col, ImDrawFlags_None, t);
+    break;
+  }
+
+  case IconKind::ChevronDown: {
+    float t = std::max(1.2f, r * 0.26f);
+    ImVec2 pts[3] = {{c.x - r * 0.58f, c.y - r * 0.25f}, {c.x, c.y + r * 0.34f},
+                     {c.x + r * 0.58f, c.y - r * 0.25f}};
+    dl->AddPolyline(pts, 3, col, ImDrawFlags_None, t);
+    break;
+  }
+
+  case IconKind::PlusMini: {
+    float t = std::max(1.2f, r * 0.26f);
+    float d = r * 0.68f;
+    dl->AddLine({c.x - d, c.y}, {c.x + d, c.y}, col, t);
+    dl->AddLine({c.x, c.y - d}, {c.x, c.y + d}, col, t);
+    break;
+  }
+
+  case IconKind::RefreshMini: {
+    float t = std::max(1.2f, r * 0.24f);
+    float rad = r * 0.72f;
+    dl->PathClear();
+    dl->PathArcTo(c, rad, -0.35f, 4.95f, 18);
+    dl->PathStroke(col, ImDrawFlags_None, t);
+    ImVec2 tip(c.x + rad * std::cos(-0.35f), c.y + rad * std::sin(-0.35f));
+    dl->AddLine(tip, {tip.x - r * 0.42f, tip.y - r * 0.08f}, col, t);
+    dl->AddLine(tip, {tip.x + r * 0.06f, tip.y - r * 0.42f}, col, t);
+    break;
+  }
+
+  case IconKind::DownloadAllMini: {
+    float t = std::max(1.2f, r * 0.24f);
+    dl->AddLine({c.x, c.y - r * 0.72f}, {c.x, c.y + r * 0.34f}, col, t);
+    ImVec2 arr[3] = {{c.x - r * 0.46f, c.y - r * 0.06f}, {c.x, c.y + r * 0.38f},
+                     {c.x + r * 0.46f, c.y - r * 0.06f}};
+    dl->AddPolyline(arr, 3, col, ImDrawFlags_None, t);
+    dl->AddLine({c.x - r * 0.68f, c.y + r * 0.74f}, {c.x + r * 0.68f, c.y + r * 0.74f}, col, t);
+    break;
+  }
+
+  case IconKind::FolderUpMini: {
+    float t = std::max(1.2f, r * 0.24f);
+    dl->AddLine({c.x, c.y + r * 0.65f}, {c.x, c.y - r * 0.55f}, col, t);
+    ImVec2 arr[3] = {{c.x - r * 0.48f, c.y - r * 0.08f}, {c.x, c.y - r * 0.58f},
+                     {c.x + r * 0.48f, c.y - r * 0.08f}};
+    dl->AddPolyline(arr, 3, col, ImDrawFlags_None, t);
+    break;
+  }
   }
 }
 

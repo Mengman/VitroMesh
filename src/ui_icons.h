@@ -37,6 +37,17 @@ enum class IconKind {
   Search,
   EyeAll,
   EyeNone,
+
+  // Activity rail & Remote SSH explorer icons
+  LayersTab,
+  RemoteSshTab,
+  ServerMini,
+  ChevronRight,
+  ChevronDown,
+  PlusMini,
+  RefreshMini,
+  DownloadAllMini,
+  FolderUpMini,
 };
 
 // Draws a crisp vector icon centered at `center` with logical `size`

@@ -134,6 +134,10 @@ AppSettings loadAppSettings() {
       s.autoResetCameraOnLoad = parseBoolVal(val, s.autoResetCameraOnLoad);
     } else if (key == "defaultSidebarOpen") {
       s.defaultSidebarOpen = parseBoolVal(val, s.defaultSidebarOpen);
+    } else if (key == "enableRemoteSsh") {
+      s.enableRemoteSsh = parseBoolVal(val, s.enableRemoteSsh);
+    } else if (key == "autoImportRemoteFolder") {
+      s.autoImportRemoteFolder = parseBoolVal(val, s.autoImportRemoteFolder);
     } else if (key == "oitMode") {
       s.oitMode = std::clamp(parseIntVal(val, s.oitMode), 0, 2);
     } else if (key == "depthPeelLayers") {
@@ -182,6 +186,8 @@ bool saveAppSettings(const AppSettings& s) {
         << "  \"uiScale\": " << s.uiScale << ",\n"
         << "  \"autoResetCameraOnLoad\": " << (s.autoResetCameraOnLoad ? "true" : "false") << ",\n"
         << "  \"defaultSidebarOpen\": " << (s.defaultSidebarOpen ? "true" : "false") << ",\n"
+        << "  \"enableRemoteSsh\": " << (s.enableRemoteSsh ? "true" : "false") << ",\n"
+        << "  \"autoImportRemoteFolder\": " << (s.autoImportRemoteFolder ? "true" : "false") << ",\n"
         << "  \"oitMode\": " << s.oitMode << ",\n"
         << "  \"depthPeelLayers\": " << s.depthPeelLayers << ",\n"
         << "  \"groundPlaneMode\": " << s.groundPlaneMode << ",\n"

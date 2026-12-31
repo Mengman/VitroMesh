@@ -128,6 +128,36 @@ enum class StrId {
   SetDefaultSidebarTitle,
   SetDefaultSidebarDesc,
 
+  SetEnableRemoteTitle,
+  SetEnableRemoteDesc,
+
+  SetAutoImportRemoteTitle,
+  SetAutoImportRemoteDesc,
+
+  // Remote SSH Explorer & Lazy Layers
+  TabLayersTip,
+  TabRemoteTip,
+  RemoteHeader,
+  RemoteRefreshHostsTip,
+  RemoteAddHostTip,
+  RemoteAddHostHint,
+  RemoteSearchHint,
+  RemoteOpenFolderAction,
+  RemoteOpenFolderTip,
+  RemoteRemovePathTip,
+  RemoteRemoveHostTip,
+  RemotePathInputHint,
+  RemoteBrowseBtn,
+  RemoteOpenBtn,
+  RemoteNoHostsHint,
+  RemoteLoadingDir,
+  RemoteLoadAllTip,
+  RemoteRefreshFolderTip,
+  RemoteClickToLoadTip,
+  RemoteCancelDownloadTip,
+  RemoteEmptyFolderToast,
+  RemoteBrowseSubdirsEmpty,
+
   // Viewport & Rendering settings
   SetOitModeTitle,
   SetOitModeDesc,

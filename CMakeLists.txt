@@ -7,7 +7,7 @@ if(POLICY CMP0069)
   cmake_policy(SET CMP0069 NEW)
 endif()
 
-project(VitroMesh VERSION 0.1.0 LANGUAGES C CXX)
+project(VitroMesh VERSION 0.2.0 LANGUAGES C CXX)
 
 if(APPLE)
   enable_language(OBJCXX)
@@ -85,6 +85,8 @@ set(VIEWER_SOURCES
   src/i18n.cpp
   src/settings.cpp
   src/settings_ui.cpp
+  src/remote_ssh.cpp
+  src/remote_ui.cpp
 )
 
 if(APPLE)

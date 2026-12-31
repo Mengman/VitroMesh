@@ -131,6 +131,36 @@ constexpr std::array<BilingualEntry, static_cast<size_t>(StrId::COUNT)> kStrings
     {"Expand Sidebar on Startup", "启动时默认展开图层栏"},
     {"Show the right-hand layers and properties sidebar when launching", "打开应用时显示右侧图层列表与属性面板"},
 
+    {"Enable Remote SSH", "启用远程 SSH 浏览"},
+    {"Show the right-edge Remote SSH tab to open folders via system OpenSSH", "在右侧边缘显示远程 SSH 切换栏，通过本机 OpenSSH 打开服务器文件夹"},
+
+    {"Auto-Import Remote Folder", "自动导入远程文件夹模型"},
+    {"Automatically download all meshes on open; when off, click layers to load", "打开远程文件夹时自动下载全部模型；关闭时仅列出文件，点击后按需下载"},
+
+    // Remote SSH Explorer & Lazy Layers
+    {"Layers", "图层"},
+    {"Remote SSH", "远程 SSH"},
+    {"REMOTE SSH", "远程 SSH"},
+    {"Reload ~/.ssh/config", "重新读取 ~/.ssh/config"},
+    {"Add SSH Host", "添加 SSH 主机"},
+    {"user@host", "user@host"},
+    {"Search hosts or folders...", "搜索主机或文件夹..."},
+    {"Open Folder...", "打开文件夹..."},
+    {"Open a remote folder on this host", "在此主机上打开远程文件夹"},
+    {"Remove saved folder", "删除该路径记录"},
+    {"Remove custom host", "移除自定义主机"},
+    {"/path/to/folder (Tab complete · Enter)", "/远程路径（Tab 补全 · 回车打开）"},
+    {"Browse", "浏览"},
+    {"Open", "打开"},
+    {"No hosts found in ~/.ssh/config.\nClick + above to add a host.", "未在 ~/.ssh/config 中找到主机。\n可点击上方 + 手动添加主机。"},
+    {"Connecting...", "正在连接..."},
+    {"Download & load all remote meshes in this folder", "下载并加载当前文件夹内所有未导入模型"},
+    {"Refresh remote folder", "刷新当前远程文件夹"},
+    {"Click to download and load from SSH", "点击从远程 SSH 下载并加载"},
+    {"Cancel download", "取消下载"},
+    {"No supported 3D files found in remote folder", "该远程文件夹下未找到支持的 3D 模型文件"},
+    {"No subfolders", "无子文件夹"},
+
     // Viewport & Rendering settings
     {"Transparency Mode (OIT)", "透明渲染模式（OIT）"},
     {"Order-independent transparency accuracy for overlapping meshes", "多层半透明网格叠加时的透明混合精度"},
