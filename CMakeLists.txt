@@ -42,6 +42,8 @@ add_subdirectory(deps/polyscope)
 set(VIEWER_SOURCES
   src/main.cpp
   src/mesh_io.cpp
+  src/ui_theme.cpp
+  src/ui_icons.cpp
 )
 
 if(APPLE)

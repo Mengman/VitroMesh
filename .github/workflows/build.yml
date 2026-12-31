@@ -61,6 +61,7 @@ jobs:
               f.write("0 0 0\n1 1 1\n2 0 1\n")
           PY
           ./build/VitroMesh --headless-verify ci_test_data
+          ./build/VitroMesh --e2e-test ci_test_data
 
       - name: Package macOS DMG and ZIP
         run: |
@@ -128,6 +129,7 @@ jobs:
           '@
           $script | python -
           .\build\VitroMesh.exe --headless-verify ci_test_data
+          .\build\VitroMesh.exe --e2e-test ci_test_data
 
       - name: Package Windows ZIP
         shell: pwsh
