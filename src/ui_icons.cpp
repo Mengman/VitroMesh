@@ -1,4 +1,5 @@
 #include "ui_icons.h"
+#include "i18n.h"
 
 #include <algorithm>
 #include <cmath>
@@ -525,7 +526,10 @@ bool opacityScrubberPill(const char* id, float* value, float width, float height
   dl->AddText(tp, colU32(txtCol), buf);
   if (gFonts.mono) ImGui::PopFont();
 
-  showDelayedTooltip("Drag to adjust opacity (Double-click: 50% / 100%)", nullptr, pal);
+  showDelayedTooltip(
+      isChinese() ? "拖动调整不透明度（双击切换 50% / 100%）"
+                  : "Drag to adjust opacity (Double-click: 50% / 100%)",
+      nullptr, pal);
   return changed;
 }
 

@@ -2,10 +2,12 @@
 
 #include <algorithm>
 #include <cmath>
+#include <string>
 #include <tuple>
 
 #include "polyscope/options.h"
 #include "polyscope/view.h"
+#include "window_chrome.h"
 
 namespace polyscope {
 namespace render {
@@ -198,13 +200,36 @@ std::tuple<ImFont*, ImFont*> loadVitroFonts(ImFontAtlas* atlas) {
   cfg.OversampleH = 2;
   cfg.OversampleV = 2;
 
+  int cjkFontIdx = 0;
+  std::string cjkFontPath = findSystemCjkFontPath(&cjkFontIdx);
+
   ImFont* regular = atlas->AddFontFromMemoryCompressedTTF(
       polyscope::render::getLatoRegularCompressedData(),
       polyscope::render::getLatoRegularCompressedSize(), 13.0f, &cfg);
 
+  if (!cjkFontPath.empty()) {
+    ImFontConfig cjkCfg;
+    cjkCfg.MergeMode = true;
+    cjkCfg.FontNo = cjkFontIdx;
+    cjkCfg.OversampleH = 2;
+    cjkCfg.OversampleV = 2;
+    cjkCfg.GlyphOffset = ImVec2(0.0f, 0.5f);
+    atlas->AddFontFromFileTTF(cjkFontPath.c_str(), 13.0f, &cjkCfg);
+  }
+
   ImFont* mono = atlas->AddFontFromMemoryCompressedTTF(
       polyscope::render::getCousineRegularCompressedData(),
       polyscope::render::getCousineRegularCompressedSize(), 11.5f, &cfg);
+
+  if (!cjkFontPath.empty()) {
+    ImFontConfig cjkMonoCfg;
+    cjkMonoCfg.MergeMode = true;
+    cjkMonoCfg.FontNo = cjkFontIdx;
+    cjkMonoCfg.OversampleH = 2;
+    cjkMonoCfg.OversampleV = 2;
+    cjkMonoCfg.GlyphOffset = ImVec2(0.0f, 0.5f);
+    atlas->AddFontFromFileTTF(cjkFontPath.c_str(), 11.5f, &cjkMonoCfg);
+  }
 
   gFonts.regular = regular;
   gFonts.mono = mono;

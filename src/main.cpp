@@ -22,7 +22,10 @@
 #include "polyscope/view.h"
 
 #include "file_dialog.h"
+#include "i18n.h"
 #include "mesh_io.h"
+#include "settings.h"
+#include "settings_ui.h"
 #include "ui_icons.h"
 #include "ui_theme.h"
 #include "window_chrome.h"
@@ -66,6 +69,11 @@ struct ViewerState {
   int selectedIndex = -1;
   size_t colorCursor = 0;
 
+  // Persisted global settings & Settings modal state
+  vitro::AppSettings settings;
+  vitro::SettingsUiState settingsUi;
+  bool persistSettings = true;
+
   // UI state
   bool darkMode = true;
   bool sidebarOpen = true;
@@ -74,19 +82,14 @@ struct ViewerState {
   bool focusFilterNextFrame = false;
   char filterBuf[128] = {0};
   bool applyToVisible = false;
-  bool batchMeshesOnly = false;
-  bool autoResetCameraOnLoad = true;
   bool slicePlaneActive = false;
   polyscope::SlicePlane* slicePlane = nullptr;
   bool orthoActive = false;
-  bool forceOpenSettingsPopup = false; // used in --capture-ui visual audit
-  bool forceClosePopups = false;
   bool snapAnimations = false;
   bool nativeChromeConfigured = false;
   bool unifiedTitlebar = false;
   bool isHeadlessRun = false;
   int screenshotCounter = 1;
-  float defaultOpacity = 1.0f;
 
   // Solo restore memory
   bool soloActive = false;
@@ -156,6 +159,60 @@ polyscope::BackFacePolicy backFaceFromIndex(int idx) {
   return polyscope::BackFacePolicy::Identical;
 }
 
+void persistSettingsIfEnabled() {
+  if (gState.persistSettings) {
+    vitro::saveAppSettings(gState.settings);
+  }
+}
+
+void applyLanguageFromSettings() {
+  vitro::setLanguagePref(gState.settings.language);
+  if (!gState.isHeadlessRun) {
+    vitro::updateNativeAppMenuLanguage(vitro::isChinese());
+  }
+}
+
+void applyThemeFromSettings() {
+  gState.darkMode = vitro::resolveDarkMode(gState.settings.theme);
+  vitro::applyTheme(gState.darkMode);
+  if (!gState.isHeadlessRun) {
+    vitro::updateNativeTitlebarTheme(gState.darkMode);
+  }
+}
+
+void applyRenderSettingsToPolyscope() {
+  const auto& s = gState.settings;
+  if (s.oitMode == 0) {
+    polyscope::options::transparencyMode = polyscope::TransparencyMode::Pretty;
+  } else if (s.oitMode == 1) {
+    polyscope::options::transparencyMode = polyscope::TransparencyMode::Simple;
+  } else {
+    polyscope::options::transparencyMode = polyscope::TransparencyMode::None;
+  }
+  polyscope::options::transparencyRenderPasses = std::clamp(s.depthPeelLayers, 2, 24);
+
+  if (s.groundPlaneMode == 1) {
+    polyscope::options::groundPlaneMode = polyscope::GroundPlaneMode::Tile;
+  } else if (s.groundPlaneMode == 2) {
+    polyscope::options::groundPlaneMode = polyscope::GroundPlaneMode::ShadowOnly;
+  } else {
+    polyscope::options::groundPlaneMode = polyscope::GroundPlaneMode::None;
+  }
+
+  polyscope::NavigateStyle nav = polyscope::NavigateStyle::Turntable;
+  if (s.navStyle == 1) nav = polyscope::NavigateStyle::Free;
+  else if (s.navStyle == 2) nav = polyscope::NavigateStyle::Planar;
+  polyscope::view::setNavigateStyle(nav, false);
+
+  polyscope::UpDir up = polyscope::UpDir::YUp;
+  if (s.upAxis == 1) up = polyscope::UpDir::ZUp;
+  else if (s.upAxis == 2) up = polyscope::UpDir::NegYUp;
+  else if (s.upAxis == 3) up = polyscope::UpDir::NegZUp;
+  polyscope::view::setUpDir(up, false);
+
+  polyscope::options::ssaaFactor = (s.ssaaFactor >= 2) ? 2 : 1;
+}
+
 void ensureTransparencyModeIfNeeded() {
   bool anyTransparent = false;
   for (const auto& item : gState.items) {
@@ -166,6 +223,7 @@ void ensureTransparencyModeIfNeeded() {
   }
   if (anyTransparent && polyscope::options::transparencyMode == polyscope::TransparencyMode::None) {
     polyscope::options::transparencyMode = polyscope::TransparencyMode::Pretty;
+    gState.settings.oitMode = 0;
   }
 }
 
@@ -243,7 +301,7 @@ void toggleSoloItem(int index) {
       for (auto& it : gState.items) applyItemVisibility(it, true);
     }
     gState.soloActive = false;
-    showToast("Restored layer visibility");
+    showToast(vitro::tr(vitro::StrId::ToastRestoredVisibility));
   } else {
     gState.preSoloVisibility.resize(gState.items.size());
     for (size_t i = 0; i < gState.items.size(); ++i) {
@@ -253,7 +311,7 @@ void toggleSoloItem(int index) {
     for (int i = 0; i < static_cast<int>(gState.items.size()); ++i) {
       applyItemVisibility(gState.items[i], i == index);
     }
-    showToast("Solo: " + gState.items[index].name);
+    showToast(vitro::fmtSoloItem(gState.items[index].name));
   }
 }
 
@@ -270,7 +328,7 @@ void removeItemAt(int index) {
   } else if (gState.selectedIndex >= static_cast<int>(gState.items.size())) {
     gState.selectedIndex = static_cast<int>(gState.items.size()) - 1;
   }
-  showToast("Removed " + removedName);
+  showToast(vitro::fmtRemovedItem(removedName));
 }
 
 void clearAllItems() {
@@ -280,7 +338,7 @@ void clearAllItems() {
   gState.items.clear();
   gState.selectedIndex = -1;
   gState.soloActive = false;
-  showToast("Cleared all layers");
+  showToast(vitro::tr(vitro::StrId::ToastClearedAll));
 }
 
 void setAllVisibility(bool vis) {
@@ -290,12 +348,10 @@ void setAllVisibility(bool vis) {
 
 void applyBatchOpacity(float val) {
   for (auto& item : gState.items) {
-    if (gState.batchMeshesOnly && item.kind != GeometryKind::SurfaceMesh) continue;
+    if (gState.settings.batchMeshesOnly && item.kind != GeometryKind::SurfaceMesh) continue;
     applyItemOpacity(item, val);
   }
-  char buf[64];
-  std::snprintf(buf, sizeof(buf), "Opacity set to %d%%", static_cast<int>(std::round(val * 100.0f)));
-  showToast(buf);
+  showToast(vitro::fmtOpacitySet(static_cast<int>(std::round(val * 100.0f))));
 }
 
 int detectActiveBatchOpacityIdx() {
@@ -306,7 +362,7 @@ int detectActiveBatchOpacityIdx() {
     count = 0;
     for (const auto& item : gState.items) {
       if (!item.visible) continue;
-      if (gState.batchMeshesOnly && item.kind != GeometryKind::SurfaceMesh) continue;
+      if (gState.settings.batchMeshesOnly && item.kind != GeometryKind::SurfaceMesh) continue;
       count++;
       if (std::fabs(item.opacity - presets[p]) > 0.02f) {
         allMatch = false;
@@ -323,7 +379,8 @@ void toggleProjectionMode() {
   polyscope::view::setProjectionMode(gState.orthoActive
                                          ? polyscope::ProjectionMode::Orthographic
                                          : polyscope::ProjectionMode::Perspective);
-  showToast(gState.orthoActive ? "Orthographic projection" : "Perspective projection");
+  showToast(vitro::tr(gState.orthoActive ? vitro::StrId::ToastOrthoProj
+                                         : vitro::StrId::ToastPerspProj));
 }
 
 void toggleSlicePlane() {
@@ -335,19 +392,19 @@ void toggleSlicePlane() {
     gState.slicePlane->setEnabled(true);
     gState.slicePlane->setDrawPlane(true);
     gState.slicePlane->setDrawWidget(true);
-    showToast("Slice plane enabled");
+    showToast(vitro::tr(vitro::StrId::ToastSliceEnabled));
   } else {
     if (gState.slicePlane) {
       polyscope::removeSlicePlane(gState.slicePlane);
       gState.slicePlane = nullptr;
     }
-    showToast("Slice plane removed");
+    showToast(vitro::tr(vitro::StrId::ToastSliceRemoved));
   }
 }
 
 void triggerResetView() {
   polyscope::view::resetCameraToHomeView();
-  showToast("Camera reset");
+  showToast(vitro::tr(vitro::StrId::ToastCameraReset));
 }
 
 void triggerScreenshot(const std::string& explicitPath = "") {
@@ -359,17 +416,19 @@ void triggerScreenshot(const std::string& explicitPath = "") {
   }
   polyscope::ScreenshotOptions opts;
   opts.transparentBackground = false;
-  opts.includeUI = false;
+  opts.includeUI = gState.settings.screenshotIncludeUI;
   polyscope::screenshotAfterFrameFinishes(outPath, opts);
-  showToast("Saved " + fs::u8path(outPath).filename().u8string());
+  showToast(vitro::fmtSavedFile(fs::u8path(outPath).filename().u8string()));
 }
 
 void toggleTheme() {
   gState.darkMode = !gState.darkMode;
+  gState.settings.theme = gState.darkMode ? vitro::ThemePref::Dark : vitro::ThemePref::Light;
   vitro::applyTheme(gState.darkMode);
   if (!gState.isHeadlessRun) {
     vitro::updateNativeTitlebarTheme(gState.darkMode);
   }
+  persistSettingsIfEnabled();
 }
 
 void loadPaths(const std::vector<std::string>& rawPaths) {
@@ -381,7 +440,7 @@ void loadPaths(const std::vector<std::string>& rawPaths) {
   }
 
   if (filesToLoad.empty()) {
-    showToast("No supported files (.stl/.ply/.obj/.off/.xyz/.pts) found");
+    showToast(vitro::tr(vitro::StrId::ToastNoSupportedFiles));
     return;
   }
 
@@ -411,17 +470,20 @@ void loadPaths(const std::vector<std::string>& rawPaths) {
     entry.nFaces = data.faces.size();
     entry.nEdges = data.edges.size();
     entry.visible = true;
-    entry.opacity = gState.defaultOpacity;
+    entry.opacity = gState.settings.defaultOpacity;
     entry.color = col;
+    entry.smoothShade = (gState.settings.defaultShading == 0);
+    entry.backFaceIdx = std::clamp(gState.settings.defaultBackFace, 0, 2);
     entry.hasVertexColors = data.hasVertexColors;
 
     if (data.kind == GeometryKind::SurfaceMesh) {
       auto* psMesh = polyscope::registerSurfaceMesh(uniqueName, data.vertices, data.faces);
       psMesh->setSurfaceColor({col[0], col[1], col[2]});
-      psMesh->setTransparency(gState.defaultOpacity);
-      psMesh->setShadeStyle(polyscope::MeshShadeStyle::Smooth);
+      psMesh->setTransparency(entry.opacity);
+      psMesh->setShadeStyle(entry.smoothShade ? polyscope::MeshShadeStyle::Smooth
+                                              : polyscope::MeshShadeStyle::Flat);
       psMesh->setEdgeWidth(0.0);
-      psMesh->setBackFacePolicy(polyscope::BackFacePolicy::Identical);
+      psMesh->setBackFacePolicy(backFaceFromIndex(entry.backFaceIdx));
       if (data.hasVertexColors) {
         auto* q = psMesh->addVertexColorQuantity("vertex_colors", data.vertexColors);
         q->setEnabled(true);
@@ -431,10 +493,10 @@ void loadPaths(const std::vector<std::string>& rawPaths) {
       entry.structure = psMesh;
     } else if (data.kind == GeometryKind::CurveNetwork) {
       auto* psCurve = polyscope::registerCurveNetwork(uniqueName, data.vertices, data.edges);
-      entry.radius = 0.002f;
+      entry.radius = gState.settings.defaultCurveRadius;
       psCurve->setColor({col[0], col[1], col[2]});
       psCurve->setRadius(entry.radius, true);
-      psCurve->setTransparency(gState.defaultOpacity);
+      psCurve->setTransparency(entry.opacity);
       if (data.hasVertexColors) {
         auto* q = psCurve->addNodeColorQuantity("vertex_colors", data.vertexColors);
         q->setEnabled(true);
@@ -444,10 +506,10 @@ void loadPaths(const std::vector<std::string>& rawPaths) {
       entry.structure = psCurve;
     } else {
       auto* psCloud = polyscope::registerPointCloud(uniqueName, data.vertices);
-      entry.radius = 0.0035f;
+      entry.radius = gState.settings.defaultPointRadius;
       psCloud->setPointColor({col[0], col[1], col[2]});
       psCloud->setPointRadius(entry.radius, true);
-      psCloud->setTransparency(gState.defaultOpacity);
+      psCloud->setTransparency(entry.opacity);
       if (data.hasVertexColors) {
         auto* q = psCloud->addColorQuantity("vertex_colors", data.vertexColors);
         q->setEnabled(true);
@@ -469,23 +531,27 @@ void loadPaths(const std::vector<std::string>& rawPaths) {
       gState.selectedIndex = 0;
     }
     ensureTransparencyModeIfNeeded();
-    if (wasEmpty || gState.autoResetCameraOnLoad) {
+    if (wasEmpty || gState.settings.autoResetCameraOnLoad) {
       polyscope::view::resetCameraToHomeView();
     }
-    char buf[96];
-    std::snprintf(buf, sizeof(buf), "Loaded %zu file%s in %.0f ms", loadedCount,
-                  loadedCount > 1 ? "s" : "", gState.lastLoadMs);
-    showToast(buf);
+    showToast(vitro::fmtLoadedFiles(loadedCount, gState.lastLoadMs));
   } else {
-    showToast("Failed to load file(s)");
+    showToast(vitro::tr(vitro::StrId::ToastLoadFailed));
   }
 }
 
 void handleKeyboardShortcuts() {
   ImGuiIO& io = ImGui::GetIO();
-  if (io.WantTextInput) return;
-
   bool cmd = io.KeySuper || io.KeyCtrl;
+
+  // Cmd+, / Ctrl+, opens Settings modal anytime
+  if (cmd && ImGui::IsKeyPressed(ImGuiKey_Comma, false)) {
+    gState.settingsUi.isOpen = true;
+    return;
+  }
+
+  // Block viewport/layer hotkeys while Settings modal or text input is active
+  if (gState.settingsUi.isOpen || io.WantTextInput) return;
 
   if (ImGui::IsKeyPressed(ImGuiKey_Tab, false)) {
     gState.sidebarOpen = !gState.sidebarOpen;
@@ -571,7 +637,7 @@ void drawTopToolbar(float winW, const vitro::UiPalette& pal) {
     // Group 1: File Actions
     ImGui::SetCursorScreenPos(ImVec2(x, btnY));
     if (vitro::iconButton("##open_files", vitro::IconKind::OpenFile, 28, btnH, 14.5f, pal, false,
-                          false, "Open Files", "Cmd+O")) {
+                          false, vitro::tr(vitro::StrId::TipOpenFiles), "Cmd+O")) {
       auto files = openMeshFilesDialog();
       if (!files.empty()) loadPaths(files);
     }
@@ -579,7 +645,7 @@ void drawTopToolbar(float winW, const vitro::UiPalette& pal) {
 
     ImGui::SetCursorScreenPos(ImVec2(x, btnY));
     if (vitro::iconButton("##open_folder", vitro::IconKind::OpenFolder, 28, btnH, 14.5f, pal, false,
-                          false, "Open Folder")) {
+                          false, vitro::tr(vitro::StrId::TipOpenFolder))) {
       auto folder = openFolderDialog();
       if (!folder.empty()) loadPaths({folder});
     }
@@ -587,7 +653,7 @@ void drawTopToolbar(float winW, const vitro::UiPalette& pal) {
 
     ImGui::SetCursorScreenPos(ImVec2(x, btnY));
     if (vitro::iconButton("##clear_all", vitro::IconKind::ClearTrash, 28, btnH, 14.0f, pal, false,
-                          true, "Clear All Layers")) {
+                          true, vitro::tr(vitro::StrId::TipClearAll))) {
       clearAllItems();
     }
     x += 34.0f;
@@ -598,7 +664,7 @@ void drawTopToolbar(float winW, const vitro::UiPalette& pal) {
     // Group 2: View & Inspection Actions
     ImGui::SetCursorScreenPos(ImVec2(x, btnY));
     if (vitro::iconButton("##reset_view", vitro::IconKind::ResetView, 28, btnH, 14.5f, pal, false,
-                          false, "Reset Camera View", "R")) {
+                          false, vitro::tr(vitro::StrId::TipResetView), "R")) {
       triggerResetView();
     }
     x += 30.0f;
@@ -606,8 +672,8 @@ void drawTopToolbar(float winW, const vitro::UiPalette& pal) {
     ImGui::SetCursorScreenPos(ImVec2(x, btnY));
     if (vitro::iconButton("##proj_toggle", vitro::IconKind::Projection, 28, btnH, 14.5f, pal,
                           gState.orthoActive, false,
-                          gState.orthoActive ? "Orthographic Projection (Click for Perspective)"
-                                             : "Perspective Projection (Click for Orthographic)",
+                          vitro::tr(gState.orthoActive ? vitro::StrId::TipProjOrtho
+                                                       : vitro::StrId::TipProjPersp),
                           "O", gState.orthoActive)) {
       toggleProjectionMode();
     }
@@ -615,14 +681,15 @@ void drawTopToolbar(float winW, const vitro::UiPalette& pal) {
 
     ImGui::SetCursorScreenPos(ImVec2(x, btnY));
     if (vitro::iconButton("##slice_plane", vitro::IconKind::SlicePlane, 28, btnH, 14.5f, pal,
-                          gState.slicePlaneActive, false, "Toggle Slice Plane", "X")) {
+                          gState.slicePlaneActive, false, vitro::tr(vitro::StrId::TipSlicePlane),
+                          "X")) {
       toggleSlicePlane();
     }
     x += 30.0f;
 
     ImGui::SetCursorScreenPos(ImVec2(x, btnY));
     if (vitro::iconButton("##screenshot", vitro::IconKind::Camera, 28, btnH, 14.5f, pal, false,
-                          false, "Save Viewport Screenshot (PNG)")) {
+                          false, vitro::tr(vitro::StrId::TipScreenshot))) {
       triggerScreenshot();
     }
     x += 38.0f;
@@ -645,16 +712,17 @@ void drawTopToolbar(float winW, const vitro::UiPalette& pal) {
       const float vals[3] = {1.0f, 0.5f, 0.25f};
       applyBatchOpacity(vals[batchIdx]);
     }
-    vitro::showDelayedTooltip("Quick opacity for all visible layers", nullptr, pal);
+    vitro::showDelayedTooltip(vitro::tr(vitro::StrId::TipBatchOpacity), nullptr, pal);
     if (vitro::gFonts.mono) ImGui::PopFont();
 
-    // Group 4 (Far Right): Render Settings Popover + Theme Toggle + Sidebar Collapse Toggle
+    // Group 4 (Far Right): Settings Modal Toggle (keeps existing 3-slider icon) + Theme + Sidebar
     float rx = winW - 10.0f - 28.0f;
     ImGui::SetCursorScreenPos(ImVec2(rx, btnY));
     if (vitro::iconButton("##sidebar_toggle", vitro::IconKind::SidebarRight, 28, btnH, 15.0f, pal,
                           gState.sidebarOpen, false,
-                          gState.sidebarOpen ? "Hide Layers Sidebar" : "Show Layers Sidebar", "Tab",
-                          gState.sidebarOpen)) {
+                          vitro::tr(gState.sidebarOpen ? vitro::StrId::TipHideSidebar
+                                                       : vitro::StrId::TipShowSidebar),
+                          "Tab", gState.sidebarOpen)) {
       gState.sidebarOpen = !gState.sidebarOpen;
     }
 
@@ -663,96 +731,23 @@ void drawTopToolbar(float winW, const vitro::UiPalette& pal) {
     if (vitro::iconButton("##theme_toggle",
                           gState.darkMode ? vitro::IconKind::ThemeSun : vitro::IconKind::ThemeMoon,
                           28, btnH, 14.5f, pal, false, false,
-                          gState.darkMode ? "Switch to Light Theme" : "Switch to Dark Theme")) {
+                          vitro::tr(gState.darkMode ? vitro::StrId::TipSwitchToLight
+                                                    : vitro::StrId::TipSwitchToDark))) {
       toggleTheme();
     }
 
     rx -= 32.0f;
-    bool settingsOpen = ImGui::IsPopupOpen("##RenderSettingsPopup");
     ImGui::SetCursorScreenPos(ImVec2(rx, btnY));
+#if defined(__APPLE__)
+    const char* settingsKeyTip = "Cmd+,";
+#else
+    const char* settingsKeyTip = "Ctrl+,";
+#endif
     if (vitro::iconButton("##render_settings", vitro::IconKind::RenderSettings, 28, btnH, 14.5f,
-                          pal, settingsOpen, false, "Transparency & Render Settings")) {
-      ImGui::OpenPopup("##RenderSettingsPopup");
+                          pal, gState.settingsUi.isOpen, false, vitro::tr(vitro::StrId::TipSettings),
+                          settingsKeyTip)) {
+      gState.settingsUi.isOpen = !gState.settingsUi.isOpen;
     }
-    if (gState.forceOpenSettingsPopup) {
-      ImGui::OpenPopup("##RenderSettingsPopup");
-      gState.forceOpenSettingsPopup = false;
-    }
-
-    // Sleek Render Settings Popover (replaces cryptic "Pretty · 8" text button)
-    ImGui::SetNextWindowPos(ImVec2(winW - 258.0f, kTopBarHeight + 4.0f), ImGuiCond_Appearing);
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(12.0f, 10.0f));
-    ImGui::PushStyleVar(ImGuiStyleVar_PopupRounding, 7.0f);
-    if (ImGui::BeginPopup("##RenderSettingsPopup")) {
-      if (gState.forceClosePopups) {
-        ImGui::CloseCurrentPopup();
-        gState.forceClosePopups = false;
-      }
-      if (vitro::gFonts.regular) ImGui::PushFont(vitro::gFonts.regular, 11.5f);
-      ImGui::TextColored(pal.textMuted, "TRANSPARENCY & RENDER");
-      ImGui::Dummy(ImVec2(0, 4));
-
-      ImGui::TextColored(pal.textSecondary, "OIT Mode");
-      int oitIdx = 0;
-      if (polyscope::options::transparencyMode == polyscope::TransparencyMode::Pretty)
-        oitIdx = 0;
-      else if (polyscope::options::transparencyMode == polyscope::TransparencyMode::Simple)
-        oitIdx = 1;
-      else
-        oitIdx = 2;
-      const char* oitLabels[3] = {"Depth Peel", "Fast", "Off"};
-      if (vitro::segmentedControl("##oit_mode", &oitIdx, oitLabels, 3, 224.0f, 22.0f, pal,
-                                  gState.darkMode)) {
-        if (oitIdx == 0)
-          polyscope::options::transparencyMode = polyscope::TransparencyMode::Pretty;
-        else if (oitIdx == 1)
-          polyscope::options::transparencyMode = polyscope::TransparencyMode::Simple;
-        else
-          polyscope::options::transparencyMode = polyscope::TransparencyMode::None;
-      }
-
-      if (oitIdx == 0) {
-        ImGui::Dummy(ImVec2(0, 4));
-        ImGui::TextColored(pal.textSecondary, "Depth Peel Layers");
-        ImGui::SameLine(196.0f);
-        if (vitro::gFonts.mono) ImGui::PushFont(vitro::gFonts.mono, 11.0f);
-        ImGui::TextColored(pal.textPrimary, "%d", polyscope::options::transparencyRenderPasses);
-        if (vitro::gFonts.mono) ImGui::PopFont();
-        float passesF = static_cast<float>(polyscope::options::transparencyRenderPasses);
-        if (vitro::thinSlider("##peel_passes", &passesF, 2.0f, 24.0f, 224.0f, pal)) {
-          polyscope::options::transparencyRenderPasses = static_cast<int>(std::round(passesF));
-        }
-      }
-
-      ImGui::Dummy(ImVec2(0, 6));
-      ImGui::TextColored(pal.textSecondary, "Ground Plane");
-      int gpIdx = 0;
-      if (polyscope::options::groundPlaneMode == polyscope::GroundPlaneMode::Tile)
-        gpIdx = 1;
-      else if (polyscope::options::groundPlaneMode == polyscope::GroundPlaneMode::ShadowOnly)
-        gpIdx = 2;
-      const char* gpLabels[3] = {"None", "Grid", "Shadow"};
-      if (vitro::segmentedControl("##ground_plane", &gpIdx, gpLabels, 3, 224.0f, 22.0f, pal,
-                                  gState.darkMode)) {
-        if (gpIdx == 0)
-          polyscope::options::groundPlaneMode = polyscope::GroundPlaneMode::None;
-        else if (gpIdx == 1)
-          polyscope::options::groundPlaneMode = polyscope::GroundPlaneMode::Tile;
-        else
-          polyscope::options::groundPlaneMode = polyscope::GroundPlaneMode::ShadowOnly;
-      }
-
-      ImGui::Dummy(ImVec2(0, 6));
-      vitro::flatCheckbox("##batch_m_only", "Batch opacity: meshes only", &gState.batchMeshesOnly,
-                          pal);
-      ImGui::Dummy(ImVec2(0, 2));
-      vitro::flatCheckbox("##auto_reset_cam", "Auto-reset camera on load",
-                          &gState.autoResetCameraOnLoad, pal);
-
-      if (vitro::gFonts.regular) ImGui::PopFont();
-      ImGui::EndPopup();
-    }
-    ImGui::PopStyleVar(2);
 
     // Allow native macOS window dragging & double-click zoom on empty unified top bar space
     if (gState.unifiedTitlebar && ImGui::IsWindowHovered() && !ImGui::IsAnyItemHovered() &&
@@ -803,10 +798,11 @@ void drawRightSidebar(float winW, float winH, float visibleWidth, const vitro::U
     // ==================== UPPER PANE: LAYERS ====================
     const float headerH = 28.0f;
     // Header strip
+    const char* layersHdr = vitro::tr(vitro::StrId::LayersHeader);
     if (vitro::gFonts.regular) ImGui::PushFont(vitro::gFonts.regular, 10.5f);
-    ImVec2 hdrTxtSize = ImGui::CalcTextSize("LAYERS");
+    ImVec2 hdrTxtSize = ImGui::CalcTextSize(layersHdr);
     dl->AddText(ImVec2(sidebarX + 12.0f, sidebarY + (headerH - hdrTxtSize.y) * 0.5f),
-                vitro::colU32(pal.textMuted), "LAYERS");
+                vitro::colU32(pal.textMuted), layersHdr);
     if (vitro::gFonts.regular) ImGui::PopFont();
 
     // Subtle count pill
@@ -834,7 +830,7 @@ void drawRightSidebar(float winW, float winH, float visibleWidth, const vitro::U
     ImGui::SetCursorScreenPos(ImVec2(sidebarX + curSidebarW - 56.0f, sidebarY + 3.0f));
     if (vitro::iconButton("##filter_toggle", vitro::IconKind::Search, 22, 22, 11.5f, pal,
                           gState.showFilterBar || gState.filterBuf[0] != '\0', false,
-                          "Filter Layers", "Cmd+F")) {
+                          vitro::tr(vitro::StrId::FilterLayersTip), "Cmd+F")) {
       gState.showFilterBar = !gState.showFilterBar;
       if (gState.showFilterBar) {
         gState.focusFilterNextFrame = true;
@@ -846,7 +842,8 @@ void drawRightSidebar(float winW, float winH, float visibleWidth, const vitro::U
     if (vitro::iconButton("##vis_all",
                           anyVisible ? vitro::IconKind::EyeAll : vitro::IconKind::EyeNone, 22, 22,
                           12.5f, pal, false, false,
-                          anyVisible ? "Hide All Layers" : "Show All Layers")) {
+                          vitro::tr(anyVisible ? vitro::StrId::HideAllLayersTip
+                                               : vitro::StrId::ShowAllLayersTip))) {
       setAllVisibility(!anyVisible);
     }
 
@@ -863,8 +860,8 @@ void drawRightSidebar(float winW, float winH, float visibleWidth, const vitro::U
         ImGui::SetKeyboardFocusHere();
         gState.focusFilterNextFrame = false;
       }
-      ImGui::InputTextWithHint("##layer_filter", "Filter layers...", gState.filterBuf,
-                               sizeof(gState.filterBuf));
+      ImGui::InputTextWithHint("##layer_filter", vitro::tr(vitro::StrId::FilterLayersHint),
+                               gState.filterBuf, sizeof(gState.filterBuf));
       ImGui::PopStyleVar();
       if (vitro::gFonts.regular) ImGui::PopFont();
       ImGui::PopItemWidth();
@@ -883,9 +880,7 @@ void drawRightSidebar(float winW, float winH, float visibleWidth, const vitro::U
         if (vitro::gFonts.regular) ImGui::PushFont(vitro::gFonts.regular, 11.5f);
         ImGui::SetCursorPos(ImVec2(14.0f, 16.0f));
         ImGui::PushTextWrapPos(curSidebarW - 28.0f);
-        ImGui::TextColored(pal.textMuted,
-                           "No layers loaded.\nDrag & drop .stl, .ply, .obj, .off, or .xyz "
-                           "files here, or click Open in the toolbar.");
+        ImGui::TextColored(pal.textMuted, "%s", vitro::tr(vitro::StrId::EmptyLayersHint));
         ImGui::PopTextWrapPos();
         if (vitro::gFonts.regular) ImGui::PopFont();
       } else {
@@ -930,9 +925,9 @@ void drawRightSidebar(float winW, float winH, float visibleWidth, const vitro::U
               applyItemVisibility(item, !item.visible);
             }
           }
-          vitro::showDelayedTooltip(item.visible ? "Hide layer (Alt+Click: Solo)"
-                                                 : "Show layer (Alt+Click: Solo)",
-                                    nullptr, pal);
+          vitro::showDelayedTooltip(
+              vitro::tr(item.visible ? vitro::StrId::HideLayerTip : vitro::StrId::ShowLayerTip),
+              nullptr, pal);
 
           vitro::IconKind gIcon = vitro::IconKind::MeshSolid;
           if (item.kind == GeometryKind::SurfaceMesh)
@@ -966,20 +961,21 @@ void drawRightSidebar(float winW, float winH, float visibleWidth, const vitro::U
             float ax = pillXPos - 22.0f;
             ImGui::SetCursorScreenPos(ImVec2(ax, rowPos.y + 2.5f));
             if (vitro::iconButton("##row_rm", vitro::IconKind::CloseX, 18, 18, 9.0f, pal, false,
-                                  true, "Remove Layer")) {
+                                  true, vitro::tr(vitro::StrId::RemoveLayerTip))) {
               removeIdx = i;
             }
             ax -= 20.0f;
             ImGui::SetCursorScreenPos(ImVec2(ax, rowPos.y + 2.5f));
             if (vitro::iconButton("##row_solo", vitro::IconKind::SoloTarget, 18, 18, 10.5f, pal,
-                                  false, false, "Solo Layer", "S")) {
+                                  false, false, vitro::tr(vitro::StrId::SoloLayerTip), "S")) {
               soloIdx = i;
             }
             if (item.kind == GeometryKind::SurfaceMesh) {
               ax -= 20.0f;
               ImGui::SetCursorScreenPos(ImVec2(ax, rowPos.y + 2.5f));
               if (vitro::iconButton("##row_wire", vitro::IconKind::WireframeMini, 18, 18, 11.0f,
-                                    pal, item.wireframe, false, "Toggle Wireframe", "W")) {
+                                    pal, item.wireframe, false,
+                                    vitro::tr(vitro::StrId::ToggleWireframeTip), "W")) {
                 applyItemWireframe(item, !item.wireframe, item.edgeWidth);
               }
             }
@@ -1045,10 +1041,11 @@ void drawRightSidebar(float winW, float winH, float visibleWidth, const vitro::U
     const float propTopY = splitY + 1.0f;
     const float propHeaderH = 28.0f;
 
+    const char* propHdr = vitro::tr(vitro::StrId::PropertiesHeader);
     if (vitro::gFonts.regular) ImGui::PushFont(vitro::gFonts.regular, 10.5f);
-    ImVec2 propLblSize = ImGui::CalcTextSize("PROPERTIES");
+    ImVec2 propLblSize = ImGui::CalcTextSize(propHdr);
     dl->AddText(ImVec2(sidebarX + 12.0f, propTopY + (propHeaderH - propLblSize.y) * 0.5f),
-                vitro::colU32(pal.textMuted), "PROPERTIES");
+                vitro::colU32(pal.textMuted), propHdr);
     if (vitro::gFonts.regular) ImGui::PopFont();
 
     SceneEntry* sel = (gState.selectedIndex >= 0 &&
@@ -1088,7 +1085,7 @@ void drawRightSidebar(float winW, float winH, float visibleWidth, const vitro::U
       };
 
       // Row 1: Opacity
-      drawPropLabel("Opacity", py);
+      drawPropLabel(vitro::tr(vitro::StrId::PropOpacity), py);
       ImGui::SetCursorScreenPos(ImVec2(ctrlX, py + 1.0f));
       if (vitro::thinSlider("##prop_op", &sel->opacity, 0.0f, 1.0f, ctrlW - 38.0f, pal)) {
         if (gState.applyToVisible) {
@@ -1110,11 +1107,12 @@ void drawRightSidebar(float winW, float winH, float visibleWidth, const vitro::U
 
       if (sel->kind == GeometryKind::SurfaceMesh) {
         // Row 2: Shading [Smooth | Flat]
-        drawPropLabel("Shading", py);
+        drawPropLabel(vitro::tr(vitro::StrId::PropShading), py);
         ImGui::SetCursorScreenPos(ImVec2(ctrlX, py));
         if (vitro::gFonts.regular) ImGui::PushFont(vitro::gFonts.regular, 11.0f);
         int shIdx = sel->smoothShade ? 0 : 1;
-        const char* shLabels[2] = {"Smooth", "Flat"};
+        const char* shLabels[2] = {vitro::tr(vitro::StrId::PropSmooth),
+                                   vitro::tr(vitro::StrId::PropFlat)};
         if (vitro::segmentedControl("##prop_shade", &shIdx, shLabels, 2, ctrlW, 21.0f, pal,
                                     gState.darkMode)) {
           bool sm = (shIdx == 0);
@@ -1131,7 +1129,7 @@ void drawRightSidebar(float winW, float winH, float visibleWidth, const vitro::U
       }
 
       // Row 3: Color swatch + [Uniform | Vertex]
-      drawPropLabel("Color", py);
+      drawPropLabel(vitro::tr(vitro::StrId::PropColor), py);
       ImGui::SetCursorScreenPos(ImVec2(ctrlX, py + 1.0f));
       ImVec4 swCol(sel->color[0], sel->color[1], sel->color[2], 1.0f);
       ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 4.0f);
@@ -1141,7 +1139,7 @@ void drawRightSidebar(float winW, float winH, float visibleWidth, const vitro::U
       }
       ImGui::PopStyleVar();
       if (ImGui::IsItemHovered()) ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
-      vitro::showDelayedTooltip("Pick object color", nullptr, pal);
+      vitro::showDelayedTooltip(vitro::tr(vitro::StrId::PropPickColorTip), nullptr, pal);
 
       if (ImGui::BeginPopup("##ColorPickerPop")) {
         ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(8, 8));
@@ -1158,11 +1156,12 @@ void drawRightSidebar(float winW, float winH, float visibleWidth, const vitro::U
       ImGui::SetCursorScreenPos(ImVec2(ctrlX + 26.0f, py));
       if (vitro::gFonts.regular) ImGui::PushFont(vitro::gFonts.regular, 11.0f);
       int colMode = (sel->hasVertexColors && sel->showVertexColors) ? 1 : 0;
-      const char* colLabels[2] = {"Uniform", "Vertex"};
+      const char* colLabels[2] = {vitro::tr(vitro::StrId::PropUniform),
+                                  vitro::tr(vitro::StrId::PropVertex)};
       if (vitro::segmentedControl("##prop_colmode", &colMode, colLabels, 2, ctrlW - 26.0f, 21.0f,
                                   pal, gState.darkMode)) {
         if (colMode == 1 && !sel->hasVertexColors) {
-          showToast("This file has no vertex colors");
+          showToast(vitro::tr(vitro::StrId::ToastNoVertexColors));
         } else {
           applyItemVertexColors(*sel, colMode == 1);
         }
@@ -1172,7 +1171,7 @@ void drawRightSidebar(float winW, float winH, float visibleWidth, const vitro::U
 
       if (sel->kind == GeometryKind::SurfaceMesh) {
         // Row 4: Wireframe toggle + edge width
-        drawPropLabel("Wireframe", py);
+        drawPropLabel(vitro::tr(vitro::StrId::PropWireframe), py);
         ImGui::SetCursorScreenPos(ImVec2(ctrlX, py + 2.0f));
         bool wf = sel->wireframe;
         if (vitro::macToggleSwitch("##prop_wire", &wf, pal)) {
@@ -1207,16 +1206,18 @@ void drawRightSidebar(float winW, float winH, float visibleWidth, const vitro::U
         }
         dl->AddText(ImVec2(ctrlX + ctrlW - ewSz.x, py + (20.0f - ewSz.y) * 0.5f),
                     vitro::colU32(sel->wireframe ? pal.textPrimary : pal.textMuted), ewBuf);
-        vitro::showDelayedTooltip("Drag to adjust wireframe edge width", nullptr, pal);
+        vitro::showDelayedTooltip(vitro::tr(vitro::StrId::PropEdgeWidthTip), nullptr, pal);
         if (vitro::gFonts.mono) ImGui::PopFont();
         py += rowStep;
 
         // Row 5: Back-Face [Same | Diff | Cull]
-        drawPropLabel("Back-Face", py);
+        drawPropLabel(vitro::tr(vitro::StrId::PropBackFace), py);
         ImGui::SetCursorScreenPos(ImVec2(ctrlX, py));
         if (vitro::gFonts.regular) ImGui::PushFont(vitro::gFonts.regular, 11.0f);
         int bfIdx = sel->backFaceIdx;
-        const char* bfLabels[3] = {"Same", "Diff", "Cull"};
+        const char* bfLabels[3] = {vitro::tr(vitro::StrId::PropSame),
+                                   vitro::tr(vitro::StrId::PropDiff),
+                                   vitro::tr(vitro::StrId::PropCull)};
         if (vitro::segmentedControl("##prop_bf", &bfIdx, bfLabels, 3, ctrlW, 21.0f, pal,
                                     gState.darkMode)) {
           if (gState.applyToVisible) {
@@ -1231,7 +1232,7 @@ void drawRightSidebar(float winW, float winH, float visibleWidth, const vitro::U
         py += rowStep;
       } else {
         // CurveNetwork or PointCloud: Radius slider
-        drawPropLabel("Radius", py);
+        drawPropLabel(vitro::tr(vitro::StrId::PropRadius), py);
         ImGui::SetCursorScreenPos(ImVec2(ctrlX, py + 1.0f));
         float minR = (sel->kind == GeometryKind::CurveNetwork) ? 0.0002f : 0.0003f;
         float maxR = (sel->kind == GeometryKind::CurveNetwork) ? 0.03f : 0.05f;
@@ -1262,15 +1263,17 @@ void drawRightSidebar(float winW, float winH, float visibleWidth, const vitro::U
 
       if (vitro::gFonts.regular) ImGui::PushFont(vitro::gFonts.regular, 11.0f);
       ImGui::SetCursorScreenPos(ImVec2(lblX, footY + 7.5f));
-      vitro::flatCheckbox("##apply_vis", "Apply to visible", &gState.applyToVisible, pal);
+      vitro::flatCheckbox("##apply_vis", vitro::tr(vitro::StrId::PropApplyToVisible),
+                          &gState.applyToVisible, pal);
 
       // Right-aligned flat text buttons: Solo | Remove
       ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0, 0, 0, 0));
       ImGui::PushStyleColor(ImGuiCol_ButtonHovered, pal.surfaceHover);
       ImGui::PushStyleColor(ImGuiCol_ButtonActive, pal.surfacePressed);
       ImGui::PushStyleColor(ImGuiCol_Text, pal.textSecondary);
+      std::string soloLbl = std::string(vitro::tr(vitro::StrId::PropSolo)) + "##foot";
       ImGui::SetCursorScreenPos(ImVec2(sidebarX + curSidebarW - 102.0f, footY + 5.5f));
-      if (ImGui::Button("Solo##foot", ImVec2(40.0f, 21.0f))) {
+      if (ImGui::Button(soloLbl.c_str(), ImVec2(40.0f, 21.0f))) {
         toggleSoloItem(gState.selectedIndex);
       }
       if (ImGui::IsItemHovered()) ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
@@ -1280,8 +1283,9 @@ void drawRightSidebar(float winW, float winH, float visibleWidth, const vitro::U
       ImGui::PushStyleColor(ImGuiCol_ButtonHovered, pal.dangerHoverBg);
       ImGui::PushStyleColor(ImGuiCol_ButtonActive, pal.dangerHoverBg);
       ImGui::PushStyleColor(ImGuiCol_Text, pal.danger);
+      std::string rmLbl = std::string(vitro::tr(vitro::StrId::PropRemove)) + "##foot";
       ImGui::SetCursorScreenPos(ImVec2(sidebarX + curSidebarW - 58.0f, footY + 5.5f));
-      if (ImGui::Button("Remove##foot", ImVec2(50.0f, 21.0f))) {
+      if (ImGui::Button(rmLbl.c_str(), ImVec2(50.0f, 21.0f))) {
         removeItemAt(gState.selectedIndex);
       }
       if (ImGui::IsItemHovered()) ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
@@ -1291,7 +1295,7 @@ void drawRightSidebar(float winW, float winH, float visibleWidth, const vitro::U
     } else {
       if (vitro::gFonts.regular) ImGui::PushFont(vitro::gFonts.regular, 11.5f);
       ImGui::SetCursorScreenPos(ImVec2(sidebarX + 12.0f, propTopY + propHeaderH + 8.0f));
-      ImGui::TextColored(pal.textMuted, "Select a layer to inspect its properties.");
+      ImGui::TextColored(pal.textMuted, "%s", vitro::tr(vitro::StrId::SelectLayerHint));
       if (vitro::gFonts.regular) ImGui::PopFont();
     }
   }
@@ -1303,48 +1307,52 @@ void drawRightSidebar(float winW, float winH, float visibleWidth, const vitro::U
 void drawViewportHud(float winH, const vitro::UiPalette& pal) {
   ImDrawList* dl = ImGui::GetBackgroundDrawList();
 
-  // Live 3D XYZ orientation triad at bottom-left
-  ImVec2 triadCenter(28.0f, winH - 26.0f);
-  vitro::drawOrientationTriad(dl, triadCenter, 14.0f, polyscope::view::getCameraViewMatrix());
+  if (gState.settings.showViewportHud) {
+    // Live 3D XYZ orientation triad at bottom-left
+    ImVec2 triadCenter(28.0f, winH - 26.0f);
+    vitro::drawOrientationTriad(dl, triadCenter, 14.0f, polyscope::view::getCameraViewMatrix());
 
-  // Whisper-quiet borderless telemetry text with crisp vector separator dots
-  if (vitro::gFonts.mono) ImGui::PushFont(vitro::gFonts.mono, 11.0f);
-  float tx = 64.0f;
-  float cy = winH - 26.0f;
-  ImU32 txtCol = vitro::colU32(pal.hudText);
-  ImU32 dotCol = vitro::colU32(pal.hudText, 0.55f);
+    // Whisper-quiet borderless telemetry text with crisp vector separator dots
+    if (vitro::gFonts.mono) ImGui::PushFont(vitro::gFonts.mono, 11.0f);
+    float tx = 64.0f;
+    float cy = winH - 26.0f;
+    ImU32 txtCol = vitro::colU32(pal.hudText);
+    ImU32 dotCol = vitro::colU32(pal.hudText, 0.55f);
 
-  if (gState.selectedIndex >= 0 && gState.selectedIndex < static_cast<int>(gState.items.size())) {
-    const auto& sel = gState.items[gState.selectedIndex];
-    std::vector<std::string> parts;
-    parts.push_back(sel.name);
-    parts.push_back(formatCompactCount(sel.nVertices) + " V");
-    if (sel.kind == GeometryKind::SurfaceMesh) {
-      parts.push_back(formatCompactCount(sel.nFaces) + " F");
-    } else if (sel.kind == GeometryKind::CurveNetwork) {
-      parts.push_back(formatCompactCount(sel.nEdges) + " E");
-    }
-    parts.push_back(std::to_string(static_cast<int>(std::round(ImGui::GetIO().Framerate))) + " FPS");
-
-    for (size_t i = 0; i < parts.size(); ++i) {
-      if (i > 0) {
-        tx += 7.0f;
-        dl->AddCircleFilled(ImVec2(tx, cy), 1.4f, dotCol, 8);
-        tx += 7.0f;
+    if (gState.selectedIndex >= 0 && gState.selectedIndex < static_cast<int>(gState.items.size())) {
+      const auto& sel = gState.items[gState.selectedIndex];
+      std::vector<std::string> parts;
+      parts.push_back(sel.name);
+      parts.push_back(formatCompactCount(sel.nVertices) + " V");
+      if (sel.kind == GeometryKind::SurfaceMesh) {
+        parts.push_back(formatCompactCount(sel.nFaces) + " F");
+      } else if (sel.kind == GeometryKind::CurveNetwork) {
+        parts.push_back(formatCompactCount(sel.nEdges) + " E");
       }
-      ImVec2 sz = ImGui::CalcTextSize(parts[i].c_str());
-      dl->AddText(ImVec2(tx, cy - sz.y * 0.5f), txtCol, parts[i].c_str());
-      tx += sz.x;
+      parts.push_back(std::to_string(static_cast<int>(std::round(ImGui::GetIO().Framerate))) + " FPS");
+
+      for (size_t i = 0; i < parts.size(); ++i) {
+        if (i > 0) {
+          tx += 7.0f;
+          dl->AddCircleFilled(ImVec2(tx, cy), 1.4f, dotCol, 8);
+          tx += 7.0f;
+        }
+        ImVec2 sz = ImGui::CalcTextSize(parts[i].c_str());
+        dl->AddText(ImVec2(tx, cy - sz.y * 0.5f), txtCol, parts[i].c_str());
+        tx += sz.x;
+      }
+    } else {
+      const char* hint = vitro::tr(vitro::StrId::HudDropHint);
+      ImVec2 sz = ImGui::CalcTextSize(hint);
+      dl->AddText(ImVec2(tx, cy - sz.y * 0.5f), txtCol, hint);
     }
-  } else {
-    const char* hint = "Drop .stl .ply .obj .off .xyz files or folders";
-    ImVec2 sz = ImGui::CalcTextSize(hint);
-    dl->AddText(ImVec2(tx, cy - sz.y * 0.5f), txtCol, hint);
+    if (vitro::gFonts.mono) ImGui::PopFont();
   }
 
   // Smooth fading toast pill right above HUD
   double rem = gState.toastExpireTime - nowSeconds();
   if (rem > 0.0 && !gState.toastText.empty()) {
+    if (vitro::gFonts.regular) ImGui::PushFont(vitro::gFonts.regular, 11.0f);
     float alpha = static_cast<float>(std::clamp(rem / 0.35, 0.0, 1.0));
     ImVec2 tsz = ImGui::CalcTextSize(gState.toastText.c_str());
     ImVec2 tp(16.0f, winH - 64.0f);
@@ -1354,13 +1362,14 @@ void drawViewportHud(float winH, const vitro::UiPalette& pal) {
                 vitro::colU32(pal.dividerStrong, alpha), 5.0f, 0, 1.0f);
     dl->AddText(ImVec2(tp.x + 8.0f, tp.y + 4.0f), vitro::colU32(pal.toastText, alpha),
                 gState.toastText.c_str());
+    if (vitro::gFonts.regular) ImGui::PopFont();
   }
-  if (vitro::gFonts.mono) ImGui::PopFont();
 }
 
 void renderVitroUI() {
   if (!gState.isHeadlessRun && !gState.nativeChromeConfigured) {
     gState.unifiedTitlebar = vitro::configureNativeTitlebar(gState.darkMode);
+    vitro::setupNativeAppMenu([]() { gState.settingsUi.isOpen = true; }, vitro::isChinese());
     gState.nativeChromeConfigured = true;
   }
 
@@ -1380,6 +1389,31 @@ void renderVitroUI() {
   drawViewportHud(winH, pal);
   drawTopToolbar(winW, pal);
   drawRightSidebar(winW, winH, visibleSidebarW, pal);
+
+  vitro::SettingsUiCallbacks scbs;
+  scbs.onLanguageChanged = []() {
+    applyLanguageFromSettings();
+    persistSettingsIfEnabled();
+  };
+  scbs.onThemeChanged = []() {
+    applyThemeFromSettings();
+    persistSettingsIfEnabled();
+  };
+  scbs.onRenderSettingsChanged = []() {
+    applyRenderSettingsToPolyscope();
+    persistSettingsIfEnabled();
+  };
+  scbs.onDefaultsChanged = []() { persistSettingsIfEnabled(); };
+  scbs.onResetAll = []() {
+    gState.settings = vitro::AppSettings();
+    applyLanguageFromSettings();
+    applyThemeFromSettings();
+    applyRenderSettingsToPolyscope();
+    persistSettingsIfEnabled();
+    showToast(vitro::tr(vitro::StrId::ToastSettingsReset));
+  };
+  vitro::drawSettingsModal(winW, winH, gState.darkMode, pal, gState.settings, gState.settingsUi,
+                           scbs);
 }
 
 // =========================================================================
@@ -1424,7 +1458,7 @@ int runEndToEndTests(const std::vector<std::string>& paths) {
               "Depth Peeling (Pretty) active for translucent meshes");
 
   // 3. Batch opacity 50% (all vs meshes-only)
-  gState.batchMeshesOnly = true;
+  gState.settings.batchMeshesOnly = true;
   applyBatchOpacity(0.50f);
   ok &= check(std::fabs(gState.items[meshIdx].structure->getTransparency() - 0.50f) < 1e-3f,
               "Batch 50% (meshes only) sets SurfaceMesh to 0.50");
@@ -1432,7 +1466,7 @@ int runEndToEndTests(const std::vector<std::string>& paths) {
               "Batch 50% (meshes only) keeps CurveNetwork at 1.00");
   ok &= check(detectActiveBatchOpacityIdx() == 1, "Active batch preset detects 50%");
 
-  gState.batchMeshesOnly = false;
+  gState.settings.batchMeshesOnly = false;
   applyBatchOpacity(0.25f);
   ok &= check(std::fabs(gState.items[curveIdx].structure->getTransparency() - 0.25f) < 1e-3f,
               "Batch 25% (all) sets CurveNetwork to 0.25");
@@ -1514,16 +1548,47 @@ int runEndToEndTests(const std::vector<std::string>& paths) {
   }
   gState.applyToVisible = false;
 
-  polyscope::options::transparencyMode = polyscope::TransparencyMode::Simple;
-  polyscope::options::transparencyRenderPasses = 12;
-  polyscope::options::groundPlaneMode = polyscope::GroundPlaneMode::Tile;
+  gState.settings.oitMode = 1;
+  gState.settings.depthPeelLayers = 12;
+  gState.settings.groundPlaneMode = 1;
+  gState.settings.navStyle = 1;
+  gState.settings.upAxis = 1;
+  gState.settings.ssaaFactor = 2;
+  applyRenderSettingsToPolyscope();
   polyscope::frameTick();
   ok &= check(polyscope::options::transparencyRenderPasses == 12 &&
-                  polyscope::options::groundPlaneMode == polyscope::GroundPlaneMode::Tile,
-              "Render settings (OIT mode, peel passes, ground plane) update cleanly");
-  polyscope::options::transparencyMode = polyscope::TransparencyMode::Pretty;
-  polyscope::options::transparencyRenderPasses = 8;
-  polyscope::options::groundPlaneMode = polyscope::GroundPlaneMode::None;
+                  polyscope::options::groundPlaneMode == polyscope::GroundPlaneMode::Tile &&
+                  polyscope::view::style == polyscope::NavigateStyle::Free &&
+                  polyscope::view::upDir == polyscope::UpDir::ZUp &&
+                  polyscope::options::ssaaFactor == 2,
+              "Render settings (OIT, peel, ground, nav, up-axis, SSAA) update cleanly");
+  gState.settings = vitro::AppSettings();
+  applyRenderSettingsToPolyscope();
+
+  // 11c. Bilingual i18n switching + Settings modal rendering across all 5 tabs & search
+  gState.settings.language = vitro::LanguagePref::ZhCN;
+  applyLanguageFromSettings();
+  ok &= check(vitro::isChinese() &&
+                  std::strcmp(vitro::tr(vitro::StrId::LayersHeader), "图层") == 0,
+              "Language switches immediately to Simplified Chinese");
+  gState.settings.language = vitro::LanguagePref::En;
+  applyLanguageFromSettings();
+  ok &= check(!vitro::isChinese() &&
+                  std::strcmp(vitro::tr(vitro::StrId::LayersHeader), "LAYERS") == 0,
+              "Language switches immediately to English");
+
+  gState.settingsUi.isOpen = true;
+  for (int cat = 0; cat < 5; ++cat) {
+    gState.settingsUi.activeCategory = cat;
+    polyscope::frameTick();
+  }
+  std::strncpy(gState.settingsUi.searchBuf, "透明", sizeof(gState.settingsUi.searchBuf) - 1);
+  polyscope::frameTick();
+  gState.settingsUi.searchBuf[0] = '\0';
+  gState.settingsUi.isOpen = false;
+  polyscope::frameTick();
+  ok &= check(!gState.settingsUi.isOpen,
+              "Settings modal renders all 5 categories and bilingual search without error");
 
   // 12. Theme toggle Dark <-> Light + Sidebar collapse/expand + Filter matching
   toggleTheme();
@@ -1605,41 +1670,62 @@ int runVisualCapture(const std::vector<std::string>& paths, const std::string& o
     polyscope::frameTick();
   };
 
-  // 1. Dark Theme Expanded (main v5 reference)
+  // 1. Dark Theme Expanded (English main window)
+  gState.settings.language = vitro::LanguagePref::En;
+  applyLanguageFromSettings();
   gState.darkMode = true;
   gState.sidebarOpen = true;
+  gState.settingsUi.isOpen = false;
   vitro::applyTheme(true);
   gState.toastExpireTime = 0.0;
   settleAndSnap("01_dark_expanded.png", 8);
 
-  // 2. Light Theme Expanded
+  // 2. Light Theme Expanded (English main window)
   gState.darkMode = false;
   vitro::applyTheme(false);
   settleAndSnap("02_light_expanded.png", 6);
 
-  // 3. Dark Theme Collapsed Sidebar (100% full-width viewport)
+  // 3. Dark Theme + Simplified Chinese + Settings Modal (General tab, fixed 680x480)
+  gState.settings.language = vitro::LanguagePref::ZhCN;
+  applyLanguageFromSettings();
   gState.darkMode = true;
+  gState.settings.theme = vitro::ThemePref::Dark;
   vitro::applyTheme(true);
-  gState.sidebarOpen = false;
-  settleAndSnap("03_dark_collapsed.png", 6);
-
-  // 4. Render Settings Popover Open + Filter Active
   gState.sidebarOpen = true;
-  gState.showFilterBar = true;
-  gState.forceOpenSettingsPopup = true;
-  polyscope::frameTick();
-  gState.forceOpenSettingsPopup = true;
-  settleAndSnap("04_settings_popover.png", 2);
+  gState.settingsUi.isOpen = true;
+  gState.settingsUi.activeCategory = 0;
+  gState.settingsUi.searchBuf[0] = '\0';
+  settleAndSnap("03_dark_settings_zh.png", 6);
 
-  // 5. Slice Plane + Orthographic Mode Active (with settings popup closed)
-  gState.forceClosePopups = true;
-  gState.showFilterBar = false;
-  toggleProjectionMode();
-  toggleSlicePlane();
-  settleAndSnap("05_slice_ortho.png", 6);
+  // 4. Light Theme + English + Settings Modal (Viewport & Rendering tab, same fixed 680x480)
+  gState.settings.language = vitro::LanguagePref::En;
+  applyLanguageFromSettings();
+  gState.darkMode = false;
+  gState.settings.theme = vitro::ThemePref::Light;
+  vitro::applyTheme(false);
+  gState.settingsUi.isOpen = true;
+  gState.settingsUi.activeCategory = 1;
+  settleAndSnap("04_light_settings_en.png", 6);
+
+  // 5. Dark Theme + Simplified Chinese + Settings Modal (Defaults & Loading scrollable tab)
+  gState.settings.language = vitro::LanguagePref::ZhCN;
+  applyLanguageFromSettings();
+  gState.darkMode = true;
+  gState.settings.theme = vitro::ThemePref::Dark;
+  vitro::applyTheme(true);
+  gState.settingsUi.isOpen = true;
+  gState.settingsUi.activeCategory = 2;
+  settleAndSnap("05_dark_settings_defaults_zh.png", 6);
+
+  // 6. Dark Theme + English + Settings Modal (Shortcuts tab)
+  gState.settings.language = vitro::LanguagePref::En;
+  applyLanguageFromSettings();
+  gState.settingsUi.isOpen = true;
+  gState.settingsUi.activeCategory = 3;
+  settleAndSnap("06_dark_settings_shortcuts_en.png", 6);
 
   polyscope::shutdown();
-  std::cout << "[CAPTURE-UI] Saved 5 visual audit screenshots to " << outDir << std::endl;
+  std::cout << "[CAPTURE-UI] Saved 6 visual audit screenshots to " << outDir << std::endl;
   return 0;
 }
 
@@ -1651,12 +1737,13 @@ void printUsage(const char* argv0) {
             << "  .stl (mesh), .ply (mesh/curve/points), .obj (mesh/curve/points),\n"
             << "  .off (mesh/curve/points), .xyz / .pts (points)\n\n"
             << "Options:\n"
-            << "  --opacity <0..1>   Initial opacity for loaded objects (default: 1.0)\n"
-            << "  --light            Start in Light theme\n"
-            << "  --headless-verify  Run headless verification test with openGL_mock backend\n"
-            << "  --e2e-test         Run full end-to-end automated functional test suite\n"
-            << "  --capture-ui <dir> Render & capture real GPU UI audit screenshots to <dir>\n"
-            << "  -h, --help         Show this help message\n";
+            << "  --opacity <0..1>    Initial opacity for loaded objects (default: 1.0)\n"
+            << "  --light             Start in Light theme\n"
+            << "  --lang <auto|zh|en> Override UI language\n"
+            << "  --headless-verify   Run headless verification test with openGL_mock backend\n"
+            << "  --e2e-test          Run full end-to-end automated functional test suite\n"
+            << "  --capture-ui <dir>  Render & capture real GPU UI audit screenshots to <dir>\n"
+            << "  -h, --help          Show this help message\n";
 }
 
 } // namespace
@@ -1665,6 +1752,11 @@ int main(int argc, char** argv) {
   std::vector<std::string> initialPaths;
   bool headlessVerify = false;
   bool e2eTest = false;
+  bool cliForceLight = false;
+  bool cliHasOpacity = false;
+  float cliOpacity = 1.0f;
+  bool cliHasLang = false;
+  vitro::LanguagePref cliLang = vitro::LanguagePref::Auto;
   std::string captureUiDir;
 
   for (int i = 1; i < argc; ++i) {
@@ -1678,12 +1770,19 @@ int main(int argc, char** argv) {
     } else if (arg == "--e2e-test") {
       e2eTest = true;
     } else if (arg == "--light") {
-      gState.darkMode = false;
+      cliForceLight = true;
+    } else if (arg == "--lang" && i + 1 < argc) {
+      std::string lv = argv[++i];
+      cliHasLang = true;
+      if (lv == "zh" || lv == "zh-CN" || lv == "zh-Hans") cliLang = vitro::LanguagePref::ZhCN;
+      else if (lv == "en") cliLang = vitro::LanguagePref::En;
+      else cliLang = vitro::LanguagePref::Auto;
     } else if (arg == "--capture-ui" && i + 1 < argc) {
       captureUiDir = argv[++i];
     } else if (arg == "--opacity" && i + 1 < argc) {
       try {
-        gState.defaultOpacity = std::clamp(std::stof(argv[++i]), 0.0f, 1.0f);
+        cliOpacity = std::clamp(std::stof(argv[++i]), 0.0f, 1.0f);
+        cliHasOpacity = true;
       } catch (...) {
         std::cerr << "Invalid --opacity value\n";
         return 1;
@@ -1693,10 +1792,23 @@ int main(int argc, char** argv) {
     }
   }
 
+  // Load persisted settings for interactive runs; keep deterministic defaults in test/capture modes
+  const bool automatedMode = headlessVerify || e2eTest || !captureUiDir.empty();
+  gState.persistSettings = !automatedMode;
+  gState.settings = automatedMode ? vitro::AppSettings() : vitro::loadAppSettings();
+  if (cliForceLight) gState.settings.theme = vitro::ThemePref::Light;
+  if (cliHasOpacity) gState.settings.defaultOpacity = cliOpacity;
+  if (cliHasLang) gState.settings.language = cliLang;
+
+  vitro::setLanguagePref(gState.settings.language);
+  gState.darkMode = vitro::resolveDarkMode(gState.settings.theme);
+  gState.sidebarOpen = gState.settings.defaultSidebarOpen;
+
   polyscope::options::programName = "VitroMesh";
   polyscope::options::groundPlaneMode = polyscope::GroundPlaneMode::None;
   polyscope::options::transparencyMode = polyscope::TransparencyMode::Pretty;
-  polyscope::options::transparencyRenderPasses = 8;
+  polyscope::options::transparencyRenderPasses = gState.settings.depthPeelLayers;
+  polyscope::options::ssaaFactor = gState.settings.ssaaFactor;
   polyscope::options::buildDefaultGuiPanels = false;
   polyscope::options::openImGuiWindowForUserCallback = false;
   polyscope::options::giveFocusOnShow = true;
@@ -1716,6 +1828,7 @@ int main(int argc, char** argv) {
 
   polyscope::view::setWindowSize(1440, 860);
   vitro::applyTheme(gState.darkMode);
+  applyRenderSettingsToPolyscope();
 
   polyscope::state::userCallback = renderVitroUI;
   polyscope::state::filesDroppedCallback = [](const std::vector<std::string>& paths) {

@@ -82,6 +82,9 @@ set(VIEWER_SOURCES
   src/mesh_io.cpp
   src/ui_theme.cpp
   src/ui_icons.cpp
+  src/i18n.cpp
+  src/settings.cpp
+  src/settings_ui.cpp
 )
 
 if(APPLE)
@@ -123,6 +126,7 @@ endif()
 if(APPLE)
   target_link_libraries(VitroMesh PRIVATE
     "-framework Cocoa"
+    "-framework CoreText"
     "-framework UniformTypeIdentifiers"
   )
 
