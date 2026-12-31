@@ -123,7 +123,7 @@ void loadPaths(const std::vector<std::string>& rawPaths) {
       continue;
     }
 
-    std::string baseName = fs::path(path).filename().string();
+    std::string baseName = fs::u8path(path).filename().u8string();
     std::string uniqueName = makeUniqueName(baseName);
 
     const auto col = kPalette[gState.colorCursor % kPalette.size()];

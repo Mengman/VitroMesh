@@ -1,12 +1,26 @@
 cmake_minimum_required(VERSION 3.16)
-project(VitroMesh LANGUAGES C CXX OBJCXX)
+
+if(POLICY CMP0091)
+  cmake_policy(SET CMP0091 NEW)
+endif()
+
+project(VitroMesh LANGUAGES C CXX)
+
+if(APPLE)
+  enable_language(OBJCXX)
+endif()
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
-if(NOT CMAKE_BUILD_TYPE)
+if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
   set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type" FORCE)
+endif()
+
+# Statically link MSVC C/C++ runtime so VitroMesh.exe runs standalone on fresh Windows 11 machines
+if(MSVC)
+  set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>" CACHE STRING "" FORCE)
 endif()
 
 # Configure Polyscope options
@@ -30,6 +44,11 @@ set(VIEWER_SOURCES
 
 if(APPLE)
   list(APPEND VIEWER_SOURCES src/file_dialog_mac.mm)
+elseif(WIN32)
+  list(APPEND VIEWER_SOURCES
+    src/file_dialog_win.cpp
+    windows/app.rc
+  )
 else()
   list(APPEND VIEWER_SOURCES src/file_dialog_stub.cpp)
 endif()
@@ -42,6 +61,15 @@ target_include_directories(VitroMesh PRIVATE
 )
 
 target_link_libraries(VitroMesh PRIVATE polyscope)
+
+if(MSVC)
+  target_compile_options(VitroMesh PRIVATE /utf-8)
+  target_compile_definitions(VitroMesh PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+endif()
+
+if(WIN32)
+  target_link_libraries(VitroMesh PRIVATE ole32 shell32 uuid)
+endif()
 
 if(APPLE)
   target_link_libraries(VitroMesh PRIVATE

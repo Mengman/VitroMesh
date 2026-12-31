@@ -2,6 +2,8 @@
 build/
 cmake-build-*/
 out/
+dist/
+ci_test_data/
 
 # macOS
 .DS_Store

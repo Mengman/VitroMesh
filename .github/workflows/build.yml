@@ -1,0 +1,158 @@
+name: Build VitroMesh
+
+on:
+  push:
+    branches: [ main ]
+    tags: [ 'v*' ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-macos-arm64:
+    name: macOS (Apple Silicon arm64)
+    runs-on: macos-15
+    steps:
+      - name: Checkout repository with submodules
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Verify architecture
+        run: |
+          uname -a
+          test "$(uname -m)" = "arm64"
+
+      - name: Configure CMake (Release, arm64)
+        run: |
+          cmake -S . -B build \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_OSX_ARCHITECTURES=arm64 \
+            -DCMAKE_POLICY_VERSION_MINIMUM=3.5
+
+      - name: Build VitroMesh
+        run: cmake --build build --parallel
+
+      - name: Verify app bundle and headless smoke test
+        run: |
+          plutil -lint build/VitroMesh.app/Contents/Info.plist
+          codesign --verify --deep --strict build/VitroMesh.app
+          python3 - <<'PY'
+          import os, struct
+          os.makedirs("ci_test_data", exist_ok=True)
+          # Binary STL tetrahedron
+          v = [(0,0,0),(1,0,0),(0,1,0),(0,0,1)]
+          t = [(0,2,1),(0,1,3),(1,2,3),(2,0,3)]
+          with open("ci_test_data/tetra.stl", "wb") as f:
+              f.write(b"solid test".ljust(80, b"\x00"))
+              f.write(struct.pack("<I", len(t)))
+              for a,b,c in t:
+                  f.write(struct.pack("<3f", 0,0,0))
+                  for i in (a,b,c): f.write(struct.pack("<3f", *v[i]))
+                  f.write(struct.pack("<H", 0))
+          # PLY curve
+          with open("ci_test_data/loop.ply", "w") as f:
+              f.write("ply\nformat ascii 1.0\nelement vertex 3\nproperty float x\nproperty float y\nproperty float z\nelement edge 3\nproperty int vertex1\nproperty int vertex2\nend_header\n0 0 0\n1 0 0\n0 1 0\n0 1\n1 2\n2 0\n")
+          # XYZ point cloud
+          with open("ci_test_data/pts.xyz", "w") as f:
+              f.write("0 0 0\n1 1 1\n2 0 1\n")
+          PY
+          ./build/VitroMesh --headless-verify ci_test_data
+
+      - name: Package macOS DMG and ZIP
+        run: |
+          mkdir -p dist/dmg_root dist/zip_root
+          cp -R build/VitroMesh.app dist/dmg_root/
+          ln -s /Applications dist/dmg_root/Applications
+          hdiutil create -volname "VitroMesh" -srcfolder dist/dmg_root -ov -format UDZO dist/VitroMesh-macos-arm64.dmg
+
+          cp -R build/VitroMesh.app dist/zip_root/
+          cp build/VitroMesh README.md LICENSE dist/zip_root/
+          ditto -c -k --sequesterRsrc --keepParent dist/zip_root dist/VitroMesh-macos-arm64.zip
+          ls -lh dist/VitroMesh-macos-arm64.*
+
+      - name: Upload macOS artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: VitroMesh-macos-arm64
+          path: |
+            dist/VitroMesh-macos-arm64.dmg
+            dist/VitroMesh-macos-arm64.zip
+
+  build-windows-amd64:
+    name: Windows 11 (x86_64 / amd64)
+    runs-on: windows-2025
+    steps:
+      - name: Checkout repository with submodules
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Configure CMake (Release, x64)
+        run: |
+          cmake -S . -B build -A x64 -DCMAKE_POLICY_VERSION_MINIMUM=3.5
+
+      - name: Build VitroMesh
+        run: cmake --build build --config Release --parallel
+
+      - name: Headless smoke test
+        shell: pwsh
+        run: |
+          $script = @'
+          import os, struct
+          os.makedirs('ci_test_data', exist_ok=True)
+          v = [(0,0,0),(1,0,0),(0,1,0),(0,0,1)]
+          t = [(0,2,1),(0,1,3),(1,2,3),(2,0,3)]
+          with open('ci_test_data/tetra.stl', 'wb') as f:
+              f.write(b'solid test'.ljust(80, b'\x00'))
+              f.write(struct.pack('<I', len(t)))
+              for a,b,c in t:
+                  f.write(struct.pack('<3f', 0,0,0))
+                  for i in (a,b,c): f.write(struct.pack('<3f', *v[i]))
+                  f.write(struct.pack('<H', 0))
+          with open('ci_test_data/loop.ply', 'w') as f:
+              f.write('ply\nformat ascii 1.0\nelement vertex 3\nproperty float x\nproperty float y\nproperty float z\nelement edge 3\nproperty int vertex1\nproperty int vertex2\nend_header\n0 0 0\n1 0 0\n0 1 0\n0 1\n1 2\n2 0\n')
+          with open('ci_test_data/pts.xyz', 'w') as f:
+              f.write('0 0 0\n1 1 1\n2 0 1\n')
+          '@
+          $script | python -
+          .\build\Release\VitroMesh.exe --headless-verify ci_test_data
+
+      - name: Package Windows ZIP
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist\VitroMesh-windows-amd64 | Out-Null
+          Copy-Item build\Release\VitroMesh.exe dist\VitroMesh-windows-amd64\
+          Copy-Item README.md, LICENSE dist\VitroMesh-windows-amd64\
+          Compress-Archive -Path dist\VitroMesh-windows-amd64 -DestinationPath dist\VitroMesh-windows-amd64.zip -Force
+          Get-ChildItem dist\VitroMesh-windows-amd64.zip
+
+      - name: Upload Windows artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: VitroMesh-windows-amd64
+          path: dist/VitroMesh-windows-amd64.zip
+
+  release:
+    name: Publish GitHub Release
+    needs: [ build-macos-arm64, build-windows-amd64 ]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download all artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Create Release
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            release-assets/VitroMesh-macos-arm64.dmg
+            release-assets/VitroMesh-macos-arm64.zip
+            release-assets/VitroMesh-windows-amd64.zip

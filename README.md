@@ -33,14 +33,24 @@ cd VitroMesh
 git submodule update --init --recursive
 ```
 
-### macOS 编译
+### macOS（Apple Silicon）编译
 ```bash
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES=arm64
 cmake --build build -j$(sysctl -n hw.ncpu)
 ```
 编译完成后会同时生成：
 - 命令行可执行文件：`build/VitroMesh`
 - macOS 桌面应用包：`build/VitroMesh.app`（自带克莱因瓶玻璃图标，可双击打开或拖到 `/Applications`）
+
+### Windows 11（x86_64 / amd64）编译
+```powershell
+cmake -S . -B build -A x64
+cmake --build build --config Release --parallel
+```
+编译产物位于 `build\Release\VitroMesh.exe`（已静态链接 MSVC 运行时并嵌入 `.ico` 图标，支持 Windows 原生文件/目录选择弹窗）。
+
+> [!NOTE]
+> 本仓库已配置 GitHub Actions CI（[`.github/workflows/build.yml`](.github/workflows/build.yml)），每次推送到 `main` 会自动构建 **macOS Apple Silicon**（`.dmg` + `.zip`）与 **Windows 11 amd64**（`.zip`）产物；推送 `v*` 标签（如 `git tag v1.0.0 && git push origin v1.0.0`）会自动发布 GitHub Release。
 
 ## 使用方式
 

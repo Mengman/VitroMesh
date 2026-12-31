@@ -16,8 +16,12 @@ namespace fs = std::filesystem;
 
 namespace {
 
+fs::path pathFromUtf8(const std::string& utf8) {
+  return fs::u8path(utf8);
+}
+
 std::string toLowerExt(const std::string& path) {
-  std::string ext = fs::path(path).extension().string();
+  std::string ext = pathFromUtf8(path).extension().u8string();
   std::transform(ext.begin(), ext.end(), ext.begin(),
                  [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
   return ext;
@@ -91,7 +95,7 @@ bool readPlyIndexProperty(happly::Element& elem, const std::string& propName,
 }
 
 bool loadSTL(const std::string& path, MeshData& out, std::string& err) {
-  std::ifstream in(path, std::ios::binary | std::ios::ate);
+  std::ifstream in(pathFromUtf8(path), std::ios::binary | std::ios::ate);
   if (!in) {
     err = "Cannot open file: " + path;
     return false;
@@ -180,7 +184,12 @@ bool loadSTL(const std::string& path, MeshData& out, std::string& err) {
 bool loadPLY(const std::string& path, MeshData& out, std::string& err) {
   try {
     resetMeshData(out);
-    happly::PLYData plyIn(path);
+    std::ifstream in(pathFromUtf8(path), std::ios::binary);
+    if (!in) {
+      err = "Cannot open file: " + path;
+      return false;
+    }
+    happly::PLYData plyIn(in);
     auto vPos = plyIn.getVertexPositions();
     out.vertices.resize(vPos.size());
     for (size_t i = 0; i < vPos.size(); ++i) {
@@ -322,7 +331,7 @@ bool parseObjIndex(const std::string& token, size_t nVerts, size_t& outIdx) {
 }
 
 bool loadOBJ(const std::string& path, MeshData& out, std::string& err) {
-  std::ifstream in(path);
+  std::ifstream in(pathFromUtf8(path));
   if (!in) {
     err = "Cannot open file: " + path;
     return false;
@@ -421,7 +430,7 @@ bool loadOBJ(const std::string& path, MeshData& out, std::string& err) {
 }
 
 bool loadOFF(const std::string& path, MeshData& out, std::string& err) {
-  std::ifstream in(path);
+  std::ifstream in(pathFromUtf8(path));
   if (!in) {
     err = "Cannot open file: " + path;
     return false;
@@ -531,7 +540,7 @@ bool loadOFF(const std::string& path, MeshData& out, std::string& err) {
 }
 
 bool loadXYZ(const std::string& path, MeshData& out, std::string& err) {
-  std::ifstream in(path);
+  std::ifstream in(pathFromUtf8(path));
   if (!in) {
     err = "Cannot open file: " + path;
     return false;
@@ -611,17 +620,21 @@ bool isSupportedMeshFile(const std::string& path) {
 std::vector<std::string> collectMeshFiles(const std::string& path) {
   std::vector<std::string> result;
   std::error_code ec;
-  fs::path p(path);
+  fs::path p = pathFromUtf8(path);
   if (!fs::exists(p, ec)) return result;
 
   if (fs::is_regular_file(p, ec)) {
-    if (isSupportedMeshFile(p.string())) {
-      result.push_back(p.string());
+    std::string u8 = p.u8string();
+    if (isSupportedMeshFile(u8)) {
+      result.push_back(std::move(u8));
     }
   } else if (fs::is_directory(p, ec)) {
     for (const auto& entry : fs::directory_iterator(p, ec)) {
-      if (entry.is_regular_file(ec) && isSupportedMeshFile(entry.path().string())) {
-        result.push_back(entry.path().string());
+      if (entry.is_regular_file(ec)) {
+        std::string u8 = entry.path().u8string();
+        if (isSupportedMeshFile(u8)) {
+          result.push_back(std::move(u8));
+        }
       }
     }
     std::sort(result.begin(), result.end());
