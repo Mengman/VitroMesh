@@ -34,7 +34,7 @@ jobs:
             -DCMAKE_POLICY_VERSION_MINIMUM=3.5
 
       - name: Build VitroMesh
-        run: cmake --build build --parallel
+        run: cmake --build build --parallel "$(sysctl -n hw.ncpu)"
 
       - name: Verify app bundle and headless smoke test
         run: |
@@ -103,7 +103,7 @@ jobs:
           ninja --version
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_POLICY_VERSION_MINIMUM=3.5
           if errorlevel 1 exit /b 1
-          cmake --build build --parallel
+          cmake --build build --parallel %NUMBER_OF_PROCESSORS%
           if errorlevel 1 exit /b 1
 
       - name: Headless smoke test
