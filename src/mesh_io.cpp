@@ -4,6 +4,7 @@
 #include <cctype>
 #include <cmath>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -125,8 +126,10 @@ bool loadSTL(const std::string& path, MeshData& out, std::string& err) {
   std::unordered_map<Vec3Key, size_t, Vec3KeyHash> weldMap;
 
   if (isBinary) {
+    out.vertices.reserve(static_cast<size_t>(numTriangles) / 2 + 16);
     out.faces.reserve(numTriangles);
-    weldMap.reserve(numTriangles);
+    weldMap.max_load_factor(0.7f);
+    weldMap.reserve(static_cast<size_t>(numTriangles) / 2 + 16);
     std::vector<char> buf(static_cast<size_t>(numTriangles) * 50);
     in.seekg(84, std::ios::beg);
     if (!in.read(buf.data(), static_cast<std::streamsize>(buf.size()))) {
@@ -310,82 +313,112 @@ bool loadPLY(const std::string& path, MeshData& out, std::string& err) {
   }
 }
 
-bool parseObjIndex(const std::string& token, size_t nVerts, size_t& outIdx) {
-  size_t slash = token.find('/');
-  std::string vStr = (slash == std::string::npos) ? token : token.substr(0, slash);
-  if (vStr.empty()) return false;
-  try {
-    long long idx = std::stoll(vStr);
-    if (idx < 0) {
-      idx = static_cast<long long>(nVerts) + idx;
-    } else {
-      idx -= 1;
-    }
-    if (idx >= 0 && static_cast<size_t>(idx) < nVerts) {
-      outIdx = static_cast<size_t>(idx);
-      return true;
-    }
-  } catch (...) {
+bool parseObjIndexSpan(const char* tok, const char* tokEnd, size_t nVerts, size_t& outIdx) {
+  if (tok >= tokEnd) return false;
+  char* endPtr = nullptr;
+  long long idx = std::strtoll(tok, &endPtr, 10);
+  if (endPtr == tok || endPtr > tokEnd) return false;
+  if (endPtr < tokEnd && *endPtr != '/') return false;
+  if (idx < 0) {
+    idx = static_cast<long long>(nVerts) + idx;
+  } else {
+    idx -= 1;
+  }
+  if (idx >= 0 && static_cast<size_t>(idx) < nVerts) {
+    outIdx = static_cast<size_t>(idx);
+    return true;
   }
   return false;
 }
 
+inline const char* skipWS(const char* p, const char* end) {
+  while (p < end && (*p == ' ' || *p == '\t' || *p == '\r')) ++p;
+  return p;
+}
+
+inline bool parseFloatFast(const char*& p, const char* end, float& outVal) {
+  p = skipWS(p, end);
+  if (p >= end) return false;
+  char* next = nullptr;
+  float v = std::strtof(p, &next);
+  if (next == p) return false;
+  outVal = v;
+  p = next;
+  return true;
+}
+
 bool loadOBJ(const std::string& path, MeshData& out, std::string& err) {
-  std::ifstream in(pathFromUtf8(path));
+  std::ifstream in(pathFromUtf8(path), std::ios::binary | std::ios::ate);
   if (!in) {
     err = "Cannot open file: " + path;
     return false;
   }
+  const std::streamoff fsize = in.tellg();
+  in.seekg(0, std::ios::beg);
 
   resetMeshData(out);
+  if (fsize > 0) {
+    // Rough pre-reservation (~60 bytes per vertex/face in typical OBJ)
+    out.vertices.reserve(static_cast<size_t>(fsize) / 80 + 16);
+    out.faces.reserve(static_cast<size_t>(fsize) / 60 + 16);
+  }
 
   bool allHaveColors = true;
   bool anyColor = false;
   std::string line;
+  std::vector<size_t> scratch;
+  scratch.reserve(8);
   while (std::getline(in, line)) {
-    if (!line.empty() && line.back() == '\r') line.pop_back();
-    if (line.empty() || line[0] == '#') continue;
+    const char* p = line.data();
+    const char* end = p + line.size();
+    p = skipWS(p, end);
+    if (p >= end || *p == '#') continue;
 
-    std::istringstream iss(line);
-    std::string prefix;
-    if (!(iss >> prefix)) continue;
-
-    if (prefix == "v") {
+    if (*p == 'v' && (p + 1 < end) && (p[1] == ' ' || p[1] == '\t')) {
+      p += 2;
       float x = 0.f, y = 0.f, z = 0.f;
-      if (iss >> x >> y >> z) {
+      if (parseFloatFast(p, end, x) && parseFloatFast(p, end, y) && parseFloatFast(p, end, z)) {
         out.vertices.push_back({x, y, z});
         float r = 0.f, g = 0.f, b = 0.f;
-        if (iss >> r >> g >> b) {
+        if (parseFloatFast(p, end, r) && parseFloatFast(p, end, g) && parseFloatFast(p, end, b)) {
           anyColor = true;
           out.vertexColors.push_back({r, g, b});
         } else {
           allHaveColors = false;
         }
       }
-    } else if (prefix == "f") {
-      std::vector<size_t> face;
-      std::string token;
-      while (iss >> token) {
+    } else if (*p == 'f' && (p + 1 < end) && (p[1] == ' ' || p[1] == '\t')) {
+      p += 2;
+      scratch.clear();
+      while (true) {
+        p = skipWS(p, end);
+        if (p >= end || *p == '#') break;
+        const char* tokStart = p;
+        while (p < end && *p != ' ' && *p != '\t' && *p != '\r' && *p != '#') ++p;
         size_t idx = 0;
-        if (parseObjIndex(token, out.vertices.size(), idx)) {
-          face.push_back(idx);
+        if (parseObjIndexSpan(tokStart, p, out.vertices.size(), idx)) {
+          scratch.push_back(idx);
         }
       }
-      if (face.size() >= 3) {
-        out.faces.push_back(std::move(face));
+      if (scratch.size() >= 3) {
+        out.faces.emplace_back(scratch.begin(), scratch.end());
       }
-    } else if (prefix == "l") {
-      std::vector<size_t> poly;
-      std::string token;
-      while (iss >> token) {
+    } else if (*p == 'l' && (p + 1 < end) && (p[1] == ' ' || p[1] == '\t')) {
+      p += 2;
+      scratch.clear();
+      while (true) {
+        p = skipWS(p, end);
+        if (p >= end || *p == '#') break;
+        const char* tokStart = p;
+        while (p < end && *p != ' ' && *p != '\t' && *p != '\r' && *p != '#') ++p;
         size_t idx = 0;
-        if (parseObjIndex(token, out.vertices.size(), idx)) {
-          poly.push_back(idx);
+        if (parseObjIndexSpan(tokStart, p, out.vertices.size(), idx)) {
+          scratch.push_back(idx);
         }
       }
-      for (size_t j = 1; j < poly.size(); ++j) {
-        if (poly[j - 1] != poly[j]) {
-          out.edges.push_back({poly[j - 1], poly[j]});
+      for (size_t j = 1; j < scratch.size(); ++j) {
+        if (scratch[j - 1] != scratch[j]) {
+          out.edges.push_back({scratch[j - 1], scratch[j]});
         }
       }
     }
