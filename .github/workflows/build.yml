@@ -91,12 +91,20 @@ jobs:
         with:
           submodules: recursive
 
-      - name: Configure CMake (Release, x64)
+      - name: Configure and build VitroMesh (MSVC x64 + Ninja)
+        shell: cmd
         run: |
-          cmake -S . -B build -A x64 -DCMAKE_POLICY_VERSION_MINIMUM=3.5
-
-      - name: Build VitroMesh
-        run: cmake --build build --config Release --parallel
+          for /f "usebackq tokens=*" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set "VS_PATH=%%i"
+          echo Found Visual Studio at: %VS_PATH%
+          call "%VS_PATH%\VC\Auxiliary\Build\vcvars64.bat"
+          if errorlevel 1 exit /b 1
+          set "PATH=%VS_PATH%\Common7\IDE\CommonExtensions\Microsoft\CMake\Ninja;%PATH%"
+          cmake --version
+          ninja --version
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_POLICY_VERSION_MINIMUM=3.5
+          if errorlevel 1 exit /b 1
+          cmake --build build --parallel
+          if errorlevel 1 exit /b 1
 
       - name: Headless smoke test
         shell: pwsh
@@ -119,13 +127,13 @@ jobs:
               f.write('0 0 0\n1 1 1\n2 0 1\n')
           '@
           $script | python -
-          .\build\Release\VitroMesh.exe --headless-verify ci_test_data
+          .\build\VitroMesh.exe --headless-verify ci_test_data
 
       - name: Package Windows ZIP
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path dist\VitroMesh-windows-amd64 | Out-Null
-          Copy-Item build\Release\VitroMesh.exe dist\VitroMesh-windows-amd64\
+          Copy-Item build\VitroMesh.exe dist\VitroMesh-windows-amd64\
           Copy-Item README.md, LICENSE dist\VitroMesh-windows-amd64\
           Compress-Archive -Path dist\VitroMesh-windows-amd64 -DestinationPath dist\VitroMesh-windows-amd64.zip -Force
           Get-ChildItem dist\VitroMesh-windows-amd64.zip

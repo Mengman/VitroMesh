@@ -8,6 +8,8 @@ project(VitroMesh LANGUAGES C CXX)
 
 if(APPLE)
   enable_language(OBJCXX)
+elseif(WIN32)
+  enable_language(RC)
 endif()
 
 set(CMAKE_CXX_STANDARD 17)
