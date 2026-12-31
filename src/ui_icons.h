@@ -72,6 +72,11 @@ bool macToggleSwitch(const char* id, bool* value, const UiPalette& pal);
 // Crisp flat custom checkbox with accent fill and white checkmark
 bool flatCheckbox(const char* id, const char* label, bool* value, const UiPalette& pal);
 
+// Recessed [ - | 100% | + ] UI scale stepper (double-click center to reset 100%).
+bool scaleStepperControl(const char* id, float* value, float minVal, float maxVal, float step,
+                         float width, float height, const UiPalette& pal, bool darkMode,
+                         const char* tooltip = nullptr);
+
 // Live 3D XYZ orientation axis triad in viewport corner
 void drawOrientationTriad(ImDrawList* dl, ImVec2 center, float radius, const glm::mat4& viewMat);
 

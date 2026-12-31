@@ -15,7 +15,8 @@ namespace {
 std::function<void()> gOnOpenSettings;
 NSMenuItem* gSettingsMenuItem = nil;
 VitroMenuTarget* gMenuTarget = nil;
-id gResizeObserver = nil;
+static id gResizeObserver = nil;
+static float gTopBarHeight = 38.0f;
 
 NSWindow* getMainAppWindow() {
   NSWindow* win = [NSApp mainWindow];
@@ -48,7 +49,7 @@ void alignTrafficLights(NSWindow* win) {
   NSView* titlebarView = closeBtn.superview;
   CGFloat containerH = titlebarView.frame.size.height;
   CGFloat btnH = closeBtn.frame.size.height;
-  CGFloat targetY = containerH - 19.0 - btnH * 0.5;
+  CGFloat targetY = containerH - (gTopBarHeight * 0.5) - btnH * 0.5;
   if (targetY < 2.0) targetY = 2.0;
 
   NSButton* btns[3] = {closeBtn, miniBtn, zoomBtn};
@@ -153,8 +154,9 @@ bool configureNativeTitlebar(bool darkMode) {
   }
 }
 
-void updateNativeTitlebarTheme(bool darkMode) {
+void updateNativeTitlebarTheme(bool darkMode, float topBarHeight) {
   @autoreleasepool {
+    gTopBarHeight = (topBarHeight > 28.0f) ? topBarHeight : 38.0f;
     NSWindow* win = getMainAppWindow();
     if (!win) return;
     applyMacAppearance(win, darkMode);

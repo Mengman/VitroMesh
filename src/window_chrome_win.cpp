@@ -43,7 +43,7 @@ bool configureNativeTitlebar(bool darkMode) {
   return false; // Windows keeps its native titlebar above our toolbar
 }
 
-void updateNativeTitlebarTheme(bool darkMode) { applyWindowsTitlebarTheme(darkMode); }
+void updateNativeTitlebarTheme(bool darkMode, float) { applyWindowsTitlebarTheme(darkMode); }
 void beginNativeWindowDrag() {}
 void performNativeTitlebarDoubleClick() {}
 

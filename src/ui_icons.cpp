@@ -344,15 +344,16 @@ void showDelayedTooltip(const char* label, const char* shortcut, const UiPalette
   if (!label || !*label) return;
   if (!ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort | ImGuiHoveredFlags_NoSharedDelay)) return;
 
-  ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(8.0f, 4.5f));
-  ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 5.0f);
+  const float s = getUiScale();
+  ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(8.0f * s, 4.5f * s));
+  ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 5.0f * s);
   ImGui::PushStyleColor(ImGuiCol_PopupBg, pal.popupBg);
   ImGui::PushStyleColor(ImGuiCol_Border, pal.dividerStrong);
   if (ImGui::BeginTooltip()) {
     if (gFonts.regular) ImGui::PushFont(gFonts.regular, 11.5f);
     ImGui::TextColored(pal.textPrimary, "%s", label);
     if (shortcut && *shortcut) {
-      ImGui::SameLine(0.0f, 7.0f);
+      ImGui::SameLine(0.0f, 7.0f * s);
       if (gFonts.mono) ImGui::PushFont(gFonts.mono, 10.5f);
       ImGui::TextColored(pal.textMuted, "%s", shortcut);
       if (gFonts.mono) ImGui::PopFont();
@@ -535,7 +536,8 @@ bool opacityScrubberPill(const char* id, float* value, float width, float height
 
 bool thinSlider(const char* id, float* value, float minVal, float maxVal, float width,
                 const UiPalette& pal, bool logarithmic) {
-  const float height = 18.0f;
+  const float s = getUiScale();
+  const float height = std::round(18.0f * s);
   ImVec2 pos = ImGui::GetCursorScreenPos();
   ImGui::InvisibleButton(id, ImVec2(width, height));
   bool hovered = ImGui::IsItemHovered();
@@ -557,7 +559,7 @@ bool thinSlider(const char* id, float* value, float minVal, float maxVal, float 
     return minVal + t * (maxVal - minVal);
   };
 
-  const float padX = 5.0f;
+  const float padX = 5.0f * s;
   const float trackW = std::max(10.0f, width - padX * 2.0f);
   bool changed = false;
   if (active) {
@@ -577,15 +579,17 @@ bool thinSlider(const char* id, float* value, float minVal, float maxVal, float 
   float x0 = pos.x + padX;
   float x1 = x0 + trackW;
   float kx = x0 + trackW * norm;
+  float halfTrack = std::max(1.2f, 1.5f * s);
 
-  // Background track (3px tall)
-  dl->AddRectFilled({x0, cy - 1.5f}, {x1, cy + 1.5f}, colU32(pal.surfaceRecessed), 1.5f);
+  // Background track
+  dl->AddRectFilled({x0, cy - halfTrack}, {x1, cy + halfTrack}, colU32(pal.surfaceRecessed),
+                    halfTrack);
   // Active fill
   if (kx > x0 + 0.5f) {
-    dl->AddRectFilled({x0, cy - 1.5f}, {kx, cy + 1.5f}, colU32(pal.accent), 1.5f);
+    dl->AddRectFilled({x0, cy - halfTrack}, {kx, cy + halfTrack}, colU32(pal.accent), halfTrack);
   }
   // Crisp circular thumb
-  float thumbR = 4.6f + hoverT * 0.8f;
+  float thumbR = (4.6f + hoverT * 0.8f) * s;
   dl->AddCircleFilled({kx, cy}, thumbR + 1.0f, IM_COL32(0, 0, 0, 40), 16);
   dl->AddCircleFilled({kx, cy}, thumbR, colU32(lerpColor(pal.accent, ImVec4(1, 1, 1, 1), 0.25f)),
                       16);
@@ -593,7 +597,8 @@ bool thinSlider(const char* id, float* value, float minVal, float maxVal, float 
 }
 
 bool macToggleSwitch(const char* id, bool* value, const UiPalette& pal) {
-  const float w = 30.0f, h = 16.0f;
+  const float s = getUiScale();
+  const float w = std::round(30.0f * s), h = std::round(16.0f * s);
   ImVec2 pos = ImGui::GetCursorScreenPos();
   bool clicked = ImGui::InvisibleButton(id, ImVec2(w, h));
   if (clicked) *value = !(*value);
@@ -608,8 +613,9 @@ bool macToggleSwitch(const char* id, bool* value, const UiPalette& pal) {
                 0.8f);
   }
 
-  float r = h * 0.5f - 2.0f;
-  float kx = pos.x + r + 2.0f + t * (w - h);
+  float inset = std::max(1.8f, 2.0f * s);
+  float r = h * 0.5f - inset;
+  float kx = pos.x + r + inset + t * (w - h);
   float cy = pos.y + h * 0.5f;
   dl->AddCircleFilled({kx, cy + 0.5f}, r, IM_COL32(0, 0, 0, 35), 16);
   dl->AddCircleFilled({kx, cy}, r, IM_COL32(255, 255, 255, 245), 16);
@@ -617,9 +623,11 @@ bool macToggleSwitch(const char* id, bool* value, const UiPalette& pal) {
 }
 
 bool flatCheckbox(const char* id, const char* label, bool* value, const UiPalette& pal) {
-  const float box = 14.0f;
+  const float s = getUiScale();
+  const float box = std::round(14.0f * s);
+  const float gap = std::round(7.0f * s);
   ImVec2 ts = ImGui::CalcTextSize(label);
-  const float totalW = box + 7.0f + ts.x;
+  const float totalW = box + gap + ts.x;
   const float totalH = std::max(box, ts.y) + 2.0f;
 
   ImVec2 pos = ImGui::GetCursorScreenPos();
@@ -635,21 +643,131 @@ bool flatCheckbox(const char* id, const char* label, bool* value, const UiPalett
   ImVec2 b1(pos.x + box, by + box);
 
   ImVec4 fill = lerpColor(pal.surfaceRecessed, pal.accent, t);
-  dl->AddRectFilled(b0, b1, colU32(fill), 3.5f);
+  dl->AddRectFilled(b0, b1, colU32(fill), 3.5f * s);
   if (t < 0.5f) {
-    dl->AddRect(b0, b1, colU32(hov ? pal.textMuted : pal.dividerStrong), 3.5f, 0, 1.0f);
+    dl->AddRect(b0, b1, colU32(hov ? pal.textMuted : pal.dividerStrong), 3.5f * s, 0, 1.0f);
   }
   if (t > 0.15f) {
     ImU32 chkCol = IM_COL32(255, 255, 255, static_cast<int>(255 * t));
-    ImVec2 p0(b0.x + 3.2f, b0.y + 7.2f);
-    ImVec2 p1(b0.x + 5.8f, b0.y + 10.0f);
-    ImVec2 p2(b0.x + 10.8f, b0.y + 4.2f);
-    dl->AddLine(p0, p1, chkCol, 1.6f);
-    dl->AddLine(p1, p2, chkCol, 1.6f);
+    ImVec2 p0(b0.x + box * 0.23f, b0.y + box * 0.51f);
+    ImVec2 p1(b0.x + box * 0.41f, b0.y + box * 0.71f);
+    ImVec2 p2(b0.x + box * 0.77f, b0.y + box * 0.30f);
+    dl->AddLine(p0, p1, chkCol, std::max(1.4f, 1.6f * s));
+    dl->AddLine(p1, p2, chkCol, std::max(1.4f, 1.6f * s));
   }
-  dl->AddText(ImVec2(pos.x + box + 7.0f, pos.y + (totalH - ts.y) * 0.5f),
+  dl->AddText(ImVec2(pos.x + box + gap, pos.y + (totalH - ts.y) * 0.5f),
               colU32(hov ? pal.textPrimary : pal.textSecondary), label);
   return clicked;
+}
+
+bool scaleStepperControl(const char* id, float* value, float minVal, float maxVal, float step,
+                         float width, float height, const UiPalette& pal, bool darkMode,
+                         const char* tooltip) {
+  ImGui::PushID(id);
+  const float s = getUiScale();
+  ImVec2 pos = ImGui::GetCursorScreenPos();
+  ImDrawList* dl = ImGui::GetWindowDrawList();
+
+  // Outer recessed trough matching segmentedControl visual language
+  dl->AddRectFilled(pos, ImVec2(pos.x + width, pos.y + height), colU32(pal.surfaceRecessed), 5.0f);
+
+  const float pad = 2.0f;
+  const float btnW = std::round(height + 4.0f * s);
+  const float innerH = height - pad * 2.0f;
+  const float midW = std::max(36.0f * s, width - btnW * 2.0f - pad * 2.0f);
+  bool changed = false;
+
+  const bool canDec = (*value > minVal + 1e-3f);
+  const bool canInc = (*value < maxVal - 1e-3f);
+
+  // Left [-] button
+  ImVec2 decP0(pos.x + pad, pos.y + pad);
+  ImVec2 decP1(decP0.x + btnW, decP0.y + innerH);
+  ImGui::SetCursorScreenPos(decP0);
+  if (ImGui::InvisibleButton("##dec", ImVec2(btnW, innerH)) && canDec) {
+    float next = std::clamp(std::round((*value - step) / step) * step, minVal, maxVal);
+    if (std::fabs(next - *value) > 1e-4f) {
+      *value = next;
+      changed = true;
+    }
+  }
+  bool decHov = ImGui::IsItemHovered();
+  bool decAct = ImGui::IsItemActive();
+  if (decHov && canDec) ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+  if (canDec && (decHov || decAct)) {
+    dl->AddRectFilled(decP0, decP1,
+                      colU32(decAct ? pal.surfacePressed : pal.surfaceRaised), 4.0f);
+    if (!darkMode) dl->AddRect(decP0, decP1, IM_COL32(0, 0, 0, 18), 4.0f, 0, 0.75f);
+  }
+  {
+    ImVec2 c((decP0.x + decP1.x) * 0.5f, (decP0.y + decP1.y) * 0.5f);
+    float half = 3.8f * s;
+    ImVec4 ic = canDec ? (decHov ? pal.textPrimary : pal.iconDefault) : pal.iconHidden;
+    dl->AddLine(ImVec2(c.x - half, c.y), ImVec2(c.x + half, c.y), colU32(ic), 1.4f);
+  }
+  if (tooltip) showDelayedTooltip(tooltip, nullptr, pal);
+
+  // Center percentage readout (double-click resets to 100%)
+  ImVec2 midP0(decP1.x, decP0.y);
+  ImVec2 midP1(midP0.x + midW, decP1.y);
+  ImGui::SetCursorScreenPos(midP0);
+  ImGui::InvisibleButton("##mid", ImVec2(midW, innerH));
+  bool midHov = ImGui::IsItemHovered();
+  if (midHov) ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+  if (midHov && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
+    if (std::fabs(*value - 1.0f) > 1e-4f) {
+      *value = 1.0f;
+      changed = true;
+    }
+  }
+  if (tooltip) showDelayedTooltip(tooltip, nullptr, pal);
+
+  // Crisp subtle vertical hairlines separating - | 100% | +
+  dl->AddLine(ImVec2(midP0.x + 0.5f, pos.y + 4.0f), ImVec2(midP0.x + 0.5f, pos.y + height - 4.0f),
+              colU32(pal.divider), 1.0f);
+  dl->AddLine(ImVec2(midP1.x - 0.5f, pos.y + 4.0f), ImVec2(midP1.x - 0.5f, pos.y + height - 4.0f),
+              colU32(pal.divider), 1.0f);
+
+  char buf[16];
+  std::snprintf(buf, sizeof(buf), "%d%%", static_cast<int>(std::round(*value * 100.0f)));
+  if (gFonts.mono) ImGui::PushFont(gFonts.mono, 10.5f);
+  ImVec2 ts = ImGui::CalcTextSize(buf);
+  dl->AddText(ImVec2(midP0.x + (midW - ts.x) * 0.5f, midP0.y + (innerH - ts.y) * 0.5f),
+              colU32(pal.textPrimary), buf);
+  if (gFonts.mono) ImGui::PopFont();
+
+  // Right [+] button
+  ImVec2 incP0(midP1.x, decP0.y);
+  ImVec2 incP1(pos.x + width - pad, decP1.y);
+  ImGui::SetCursorScreenPos(incP0);
+  if (ImGui::InvisibleButton("##inc", ImVec2(incP1.x - incP0.x, innerH)) && canInc) {
+    float next = std::clamp(std::round((*value + step) / step) * step, minVal, maxVal);
+    if (std::fabs(next - *value) > 1e-4f) {
+      *value = next;
+      changed = true;
+    }
+  }
+  bool incHov = ImGui::IsItemHovered();
+  bool incAct = ImGui::IsItemActive();
+  if (incHov && canInc) ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+  if (canInc && (incHov || incAct)) {
+    dl->AddRectFilled(incP0, incP1,
+                      colU32(incAct ? pal.surfacePressed : pal.surfaceRaised), 4.0f);
+    if (!darkMode) dl->AddRect(incP0, incP1, IM_COL32(0, 0, 0, 18), 4.0f, 0, 0.75f);
+  }
+  {
+    ImVec2 c((incP0.x + incP1.x) * 0.5f, (incP0.y + incP1.y) * 0.5f);
+    float half = 3.8f * s;
+    ImVec4 ic = canInc ? (incHov ? pal.textPrimary : pal.iconDefault) : pal.iconHidden;
+    dl->AddLine(ImVec2(c.x - half, c.y), ImVec2(c.x + half, c.y), colU32(ic), 1.4f);
+    dl->AddLine(ImVec2(c.x, c.y - half), ImVec2(c.x, c.y + half), colU32(ic), 1.4f);
+  }
+  if (tooltip) showDelayedTooltip(tooltip, nullptr, pal);
+
+  ImGui::SetCursorScreenPos(pos);
+  ImGui::Dummy(ImVec2(width, height));
+  ImGui::PopID();
+  return changed;
 }
 
 void drawOrientationTriad(ImDrawList* dl, ImVec2 center, float radius, const glm::mat4& viewMat) {

@@ -159,6 +159,14 @@ polyscope::BackFacePolicy backFaceFromIndex(int idx) {
   return polyscope::BackFacePolicy::Identical;
 }
 
+float currentTopBarHeight() {
+  return std::max(kTopBarHeight, std::round(kTopBarHeight * vitro::getUiScale()));
+}
+
+float currentSidebarWidth() {
+  return std::round(kSidebarExpandedWidth * vitro::getUiScale());
+}
+
 void persistSettingsIfEnabled() {
   if (gState.persistSettings) {
     vitro::saveAppSettings(gState.settings);
@@ -173,11 +181,20 @@ void applyLanguageFromSettings() {
 }
 
 void applyThemeFromSettings() {
+  gState.settings.uiScale = std::clamp(std::round(gState.settings.uiScale * 20.0f) / 20.0f, 0.85f, 1.30f);
   gState.darkMode = vitro::resolveDarkMode(gState.settings.theme);
-  vitro::applyTheme(gState.darkMode);
+  vitro::applyTheme(gState.darkMode, gState.settings.uiScale);
   if (!gState.isHeadlessRun) {
-    vitro::updateNativeTitlebarTheme(gState.darkMode);
+    vitro::updateNativeTitlebarTheme(gState.darkMode, currentTopBarHeight());
   }
+}
+
+void setUiScaleAndPersist(float nextScale) {
+  float clamped = std::clamp(std::round(nextScale * 20.0f) / 20.0f, 0.85f, 1.30f);
+  if (std::fabs(clamped - gState.settings.uiScale) < 1e-4f) return;
+  gState.settings.uiScale = clamped;
+  applyThemeFromSettings();
+  persistSettingsIfEnabled();
 }
 
 void applyRenderSettingsToPolyscope() {
@@ -424,9 +441,9 @@ void triggerScreenshot(const std::string& explicitPath = "") {
 void toggleTheme() {
   gState.darkMode = !gState.darkMode;
   gState.settings.theme = gState.darkMode ? vitro::ThemePref::Dark : vitro::ThemePref::Light;
-  vitro::applyTheme(gState.darkMode);
+  vitro::applyTheme(gState.darkMode, gState.settings.uiScale);
   if (!gState.isHeadlessRun) {
-    vitro::updateNativeTitlebarTheme(gState.darkMode);
+    vitro::updateNativeTitlebarTheme(gState.darkMode, currentTopBarHeight());
   }
   persistSettingsIfEnabled();
 }
@@ -550,6 +567,24 @@ void handleKeyboardShortcuts() {
     return;
   }
 
+  // Cmd/Ctrl + = / - / 0 live UI scale shortcuts (even while Settings is open)
+  if (cmd && !io.WantTextInput) {
+    if (ImGui::IsKeyPressed(ImGuiKey_Equal, false) ||
+        ImGui::IsKeyPressed(ImGuiKey_KeypadAdd, false)) {
+      setUiScaleAndPersist(gState.settings.uiScale + 0.05f);
+      return;
+    }
+    if (ImGui::IsKeyPressed(ImGuiKey_Minus, false) ||
+        ImGui::IsKeyPressed(ImGuiKey_KeypadSubtract, false)) {
+      setUiScaleAndPersist(gState.settings.uiScale - 0.05f);
+      return;
+    }
+    if (ImGui::IsKeyPressed(ImGuiKey_0, false) || ImGui::IsKeyPressed(ImGuiKey_Keypad0, false)) {
+      setUiScaleAndPersist(1.0f);
+      return;
+    }
+  }
+
   // Block viewport/layer hotkeys while Settings modal or text input is active
   if (gState.settingsUi.isOpen || io.WantTextInput) return;
 
@@ -601,8 +636,10 @@ void drawVerticalSeparator(ImDrawList* dl, float x, float y0, float y1, const vi
 }
 
 void drawTopToolbar(float winW, const vitro::UiPalette& pal) {
+  const float s = vitro::getUiScale();
+  const float topBarH = currentTopBarHeight();
   ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f), ImGuiCond_Always);
-  ImGui::SetNextWindowSize(ImVec2(winW, kTopBarHeight), ImGuiCond_Always);
+  ImGui::SetNextWindowSize(ImVec2(winW, topBarH), ImGuiCond_Always);
   ImGui::PushStyleColor(ImGuiCol_WindowBg, pal.topBarBg);
   ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
 
@@ -613,97 +650,101 @@ void drawTopToolbar(float winW, const vitro::UiPalette& pal) {
 
   if (ImGui::Begin("##VitroTopBar", nullptr, flags)) {
     ImDrawList* dl = ImGui::GetWindowDrawList();
-    const float btnH = 26.0f;
-    const float btnY = (kTopBarHeight - btnH) * 0.5f;
+    const float btnW = std::round(28.0f * s);
+    const float btnH = std::round(26.0f * s);
+    const float btnStep = std::round(30.0f * s);
+    const float btnY = (topBarH - btnH) * 0.5f;
+    const float sepPad = std::round(10.0f * s);
 
     // Subtle 1px bottom hairline
-    dl->AddLine(ImVec2(0.0f, kTopBarHeight - 0.5f), ImVec2(winW, kTopBarHeight - 0.5f),
+    dl->AddLine(ImVec2(0.0f, topBarH - 0.5f), ImVec2(winW, topBarH - 0.5f),
                 vitro::colU32(pal.divider), 1.0f);
 
-    float x = 10.0f;
+    float x = std::round(10.0f * s);
     if (gState.unifiedTitlebar) {
       // Reserve clean left space for macOS native traffic lights (x = 14, 34, 54)
       x = 78.0f;
       if (vitro::gFonts.regular) ImGui::PushFont(vitro::gFonts.regular, 13.5f);
       ImVec2 titleSize = ImGui::CalcTextSize("VitroMesh");
-      dl->AddText(ImVec2(x, (kTopBarHeight - titleSize.y) * 0.5f),
-                  vitro::colU32(pal.textPrimary), "VitroMesh");
+      dl->AddText(ImVec2(x, (topBarH - titleSize.y) * 0.5f), vitro::colU32(pal.textPrimary),
+                  "VitroMesh");
       if (vitro::gFonts.regular) ImGui::PopFont();
-      x += titleSize.x + 14.0f;
-      drawVerticalSeparator(dl, x, 10.0f, kTopBarHeight - 10.0f, pal);
-      x += 10.0f;
+      x += titleSize.x + std::round(14.0f * s);
+      drawVerticalSeparator(dl, x, sepPad, topBarH - sepPad, pal);
+      x += std::round(10.0f * s);
     }
 
     // Group 1: File Actions
     ImGui::SetCursorScreenPos(ImVec2(x, btnY));
-    if (vitro::iconButton("##open_files", vitro::IconKind::OpenFile, 28, btnH, 14.5f, pal, false,
-                          false, vitro::tr(vitro::StrId::TipOpenFiles), "Cmd+O")) {
+    if (vitro::iconButton("##open_files", vitro::IconKind::OpenFile, btnW, btnH, 14.5f * s, pal,
+                          false, false, vitro::tr(vitro::StrId::TipOpenFiles), "Cmd+O")) {
       auto files = openMeshFilesDialog();
       if (!files.empty()) loadPaths(files);
     }
-    x += 30.0f;
+    x += btnStep;
 
     ImGui::SetCursorScreenPos(ImVec2(x, btnY));
-    if (vitro::iconButton("##open_folder", vitro::IconKind::OpenFolder, 28, btnH, 14.5f, pal, false,
-                          false, vitro::tr(vitro::StrId::TipOpenFolder))) {
+    if (vitro::iconButton("##open_folder", vitro::IconKind::OpenFolder, btnW, btnH, 14.5f * s, pal,
+                          false, false, vitro::tr(vitro::StrId::TipOpenFolder))) {
       auto folder = openFolderDialog();
       if (!folder.empty()) loadPaths({folder});
     }
-    x += 30.0f;
+    x += btnStep;
 
     ImGui::SetCursorScreenPos(ImVec2(x, btnY));
-    if (vitro::iconButton("##clear_all", vitro::IconKind::ClearTrash, 28, btnH, 14.0f, pal, false,
-                          true, vitro::tr(vitro::StrId::TipClearAll))) {
+    if (vitro::iconButton("##clear_all", vitro::IconKind::ClearTrash, btnW, btnH, 14.0f * s, pal,
+                          false, true, vitro::tr(vitro::StrId::TipClearAll))) {
       clearAllItems();
     }
-    x += 34.0f;
+    x += std::round(34.0f * s);
 
-    drawVerticalSeparator(dl, x, 10.0f, kTopBarHeight - 10.0f, pal);
-    x += 10.0f;
+    drawVerticalSeparator(dl, x, sepPad, topBarH - sepPad, pal);
+    x += std::round(10.0f * s);
 
     // Group 2: View & Inspection Actions
     ImGui::SetCursorScreenPos(ImVec2(x, btnY));
-    if (vitro::iconButton("##reset_view", vitro::IconKind::ResetView, 28, btnH, 14.5f, pal, false,
-                          false, vitro::tr(vitro::StrId::TipResetView), "R")) {
+    if (vitro::iconButton("##reset_view", vitro::IconKind::ResetView, btnW, btnH, 14.5f * s, pal,
+                          false, false, vitro::tr(vitro::StrId::TipResetView), "R")) {
       triggerResetView();
     }
-    x += 30.0f;
+    x += btnStep;
 
     ImGui::SetCursorScreenPos(ImVec2(x, btnY));
-    if (vitro::iconButton("##proj_toggle", vitro::IconKind::Projection, 28, btnH, 14.5f, pal,
+    if (vitro::iconButton("##proj_toggle", vitro::IconKind::Projection, btnW, btnH, 14.5f * s, pal,
                           gState.orthoActive, false,
                           vitro::tr(gState.orthoActive ? vitro::StrId::TipProjOrtho
                                                        : vitro::StrId::TipProjPersp),
                           "O", gState.orthoActive)) {
       toggleProjectionMode();
     }
-    x += 30.0f;
+    x += btnStep;
 
     ImGui::SetCursorScreenPos(ImVec2(x, btnY));
-    if (vitro::iconButton("##slice_plane", vitro::IconKind::SlicePlane, 28, btnH, 14.5f, pal,
+    if (vitro::iconButton("##slice_plane", vitro::IconKind::SlicePlane, btnW, btnH, 14.5f * s, pal,
                           gState.slicePlaneActive, false, vitro::tr(vitro::StrId::TipSlicePlane),
                           "X")) {
       toggleSlicePlane();
     }
-    x += 30.0f;
+    x += btnStep;
 
     ImGui::SetCursorScreenPos(ImVec2(x, btnY));
-    if (vitro::iconButton("##screenshot", vitro::IconKind::Camera, 28, btnH, 14.5f, pal, false,
-                          false, vitro::tr(vitro::StrId::TipScreenshot))) {
+    if (vitro::iconButton("##screenshot", vitro::IconKind::Camera, btnW, btnH, 14.5f * s, pal,
+                          false, false, vitro::tr(vitro::StrId::TipScreenshot))) {
       triggerScreenshot();
     }
-    x += 38.0f;
+    x += std::round(38.0f * s);
 
     // Group 3: Global Batch Opacity Segmented Pill (100% | 50% | 25%)
-    const float segW = 148.0f;
-    const float segH = 24.0f;
-    float segX = std::max(x, (winW - segW) * 0.5f - (gState.sidebarOpen ? 70.0f : 0.0f));
-    // Ensure it never collides with right-side buttons
-    const float rightBlockW = 104.0f;
+    const float segW = std::round(148.0f * s);
+    const float segH = std::round(24.0f * s);
+    const float rightStep = std::round(32.0f * s);
+    const float rightBlockW = rightStep * 3.0f + std::round(12.0f * s);
+    float segX =
+        std::max(x, (winW - segW) * 0.5f - (gState.sidebarOpen ? currentSidebarWidth() * 0.24f : 0.0f));
     if (segX + segW + 16.0f > winW - rightBlockW) {
       segX = std::max(x, winW - rightBlockW - segW - 14.0f);
     }
-    ImGui::SetCursorScreenPos(ImVec2(segX, (kTopBarHeight - segH) * 0.5f));
+    ImGui::SetCursorScreenPos(ImVec2(segX, (topBarH - segH) * 0.5f));
     if (vitro::gFonts.mono) ImGui::PushFont(vitro::gFonts.mono, 11.0f);
     int batchIdx = detectActiveBatchOpacityIdx();
     const char* batchLabels[3] = {"100%", "50%", "25%"};
@@ -716,42 +757,44 @@ void drawTopToolbar(float winW, const vitro::UiPalette& pal) {
     if (vitro::gFonts.mono) ImGui::PopFont();
 
     // Group 4 (Far Right): Settings Modal Toggle (keeps existing 3-slider icon) + Theme + Sidebar
-    float rx = winW - 10.0f - 28.0f;
+    float rx = winW - std::round(10.0f * s) - btnW;
     ImGui::SetCursorScreenPos(ImVec2(rx, btnY));
-    if (vitro::iconButton("##sidebar_toggle", vitro::IconKind::SidebarRight, 28, btnH, 15.0f, pal,
-                          gState.sidebarOpen, false,
+    if (vitro::iconButton("##sidebar_toggle", vitro::IconKind::SidebarRight, btnW, btnH, 15.0f * s,
+                          pal, gState.sidebarOpen, false,
                           vitro::tr(gState.sidebarOpen ? vitro::StrId::TipHideSidebar
                                                        : vitro::StrId::TipShowSidebar),
                           "Tab", gState.sidebarOpen)) {
       gState.sidebarOpen = !gState.sidebarOpen;
     }
 
-    rx -= 32.0f;
+    rx -= rightStep;
     ImGui::SetCursorScreenPos(ImVec2(rx, btnY));
     if (vitro::iconButton("##theme_toggle",
                           gState.darkMode ? vitro::IconKind::ThemeSun : vitro::IconKind::ThemeMoon,
-                          28, btnH, 14.5f, pal, false, false,
+                          btnW, btnH, 14.5f * s, pal, false, false,
                           vitro::tr(gState.darkMode ? vitro::StrId::TipSwitchToLight
                                                     : vitro::StrId::TipSwitchToDark))) {
       toggleTheme();
     }
 
-    rx -= 32.0f;
+    rx -= rightStep;
     ImGui::SetCursorScreenPos(ImVec2(rx, btnY));
 #if defined(__APPLE__)
     const char* settingsKeyTip = "Cmd+,";
 #else
     const char* settingsKeyTip = "Ctrl+,";
 #endif
-    if (vitro::iconButton("##render_settings", vitro::IconKind::RenderSettings, 28, btnH, 14.5f,
-                          pal, gState.settingsUi.isOpen, false, vitro::tr(vitro::StrId::TipSettings),
-                          settingsKeyTip)) {
+    if (vitro::iconButton("##render_settings", vitro::IconKind::RenderSettings, btnW, btnH,
+                          14.5f * s, pal, gState.settingsUi.isOpen, false,
+                          vitro::tr(vitro::StrId::TipSettings), settingsKeyTip)) {
       gState.settingsUi.isOpen = !gState.settingsUi.isOpen;
     }
 
     // Allow native macOS window dragging & double-click zoom on empty unified top bar space
-    if (gState.unifiedTitlebar && ImGui::IsWindowHovered() && !ImGui::IsAnyItemHovered() &&
-        !ImGui::IsAnyItemActive() && ImGui::GetIO().MousePos.x >= 72.0f) {
+    // (disabled while strict Settings modal is open)
+    if (gState.unifiedTitlebar && !gState.settingsUi.isOpen && ImGui::IsWindowHovered() &&
+        !ImGui::IsAnyItemHovered() && !ImGui::IsAnyItemActive() &&
+        ImGui::GetIO().MousePos.x >= 72.0f) {
       if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
         vitro::performNativeTitlebarDoubleClick();
       } else if (ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
@@ -767,10 +810,11 @@ void drawTopToolbar(float winW, const vitro::UiPalette& pal) {
 void drawRightSidebar(float winW, float winH, float visibleWidth, const vitro::UiPalette& pal) {
   if (visibleWidth < 1.5f) return;
 
-  // Keep fixed expanded width and slide X off-screen so content NEVER squishes during collapse!
-  const float curSidebarW = kSidebarExpandedWidth;
-  const float sidebarY = kTopBarHeight;
-  const float sidebarH = std::max(100.0f, winH - kTopBarHeight);
+  const float s = vitro::getUiScale();
+  const float topBarH = currentTopBarHeight();
+  const float curSidebarW = currentSidebarWidth();
+  const float sidebarY = topBarH;
+  const float sidebarH = std::max(100.0f, winH - topBarH);
   const float sidebarX = winW - visibleWidth;
 
   ImGui::SetNextWindowPos(ImVec2(sidebarX, sidebarY), ImGuiCond_Always);
@@ -789,19 +833,20 @@ void drawRightSidebar(float winW, float winH, float visibleWidth, const vitro::U
     dl->AddLine(ImVec2(sidebarX + 0.5f, sidebarY), ImVec2(sidebarX + 0.5f, sidebarY + sidebarH),
                 vitro::colU32(pal.divider), 1.0f);
 
-    // Clamp properties pane height dynamically
-    float minLayersH = 120.0f;
-    float maxPropsH = std::max(180.0f, sidebarH - minLayersH);
-    gState.propertiesHeight = std::clamp(gState.propertiesHeight, 175.0f, maxPropsH);
-    float layersPaneH = sidebarH - gState.propertiesHeight;
+    // Clamp properties pane height dynamically (scales smoothly with UI scale)
+    float minLayersH = std::round(110.0f * s);
+    float minPropsH = std::round(215.0f * s);
+    float maxPropsH = std::max(minPropsH, sidebarH - minLayersH);
+    float scaledPropsH = std::clamp(std::round(gState.propertiesHeight * s), minPropsH, maxPropsH);
+    float layersPaneH = sidebarH - scaledPropsH;
 
     // ==================== UPPER PANE: LAYERS ====================
-    const float headerH = 28.0f;
+    const float headerH = std::round(28.0f * s);
     // Header strip
     const char* layersHdr = vitro::tr(vitro::StrId::LayersHeader);
     if (vitro::gFonts.regular) ImGui::PushFont(vitro::gFonts.regular, 10.5f);
     ImVec2 hdrTxtSize = ImGui::CalcTextSize(layersHdr);
-    dl->AddText(ImVec2(sidebarX + 12.0f, sidebarY + (headerH - hdrTxtSize.y) * 0.5f),
+    dl->AddText(ImVec2(sidebarX + 12.0f * s, sidebarY + (headerH - hdrTxtSize.y) * 0.5f),
                 vitro::colU32(pal.textMuted), layersHdr);
     if (vitro::gFonts.regular) ImGui::PopFont();
 
@@ -810,12 +855,13 @@ void drawRightSidebar(float winW, float winH, float visibleWidth, const vitro::U
     std::snprintf(cntBuf, sizeof(cntBuf), "%zu", gState.items.size());
     if (vitro::gFonts.mono) ImGui::PushFont(vitro::gFonts.mono, 10.0f);
     ImVec2 cntSize = ImGui::CalcTextSize(cntBuf);
-    float pillX = sidebarX + 12.0f + hdrTxtSize.x + 7.0f;
-    float pillW = std::max(18.0f, cntSize.x + 8.0f);
-    float pillY = sidebarY + (headerH - 15.0f) * 0.5f;
-    dl->AddRectFilled(ImVec2(pillX, pillY), ImVec2(pillX + pillW, pillY + 15.0f),
+    float pillX = sidebarX + 12.0f * s + hdrTxtSize.x + 7.0f * s;
+    float pillW = std::max(18.0f * s, cntSize.x + 8.0f * s);
+    float pillH = std::round(15.0f * s);
+    float pillY = sidebarY + (headerH - pillH) * 0.5f;
+    dl->AddRectFilled(ImVec2(pillX, pillY), ImVec2(pillX + pillW, pillY + pillH),
                       vitro::colU32(pal.surfaceRecessed), 4.0f);
-    dl->AddText(ImVec2(pillX + (pillW - cntSize.x) * 0.5f, pillY + (15.0f - cntSize.y) * 0.5f),
+    dl->AddText(ImVec2(pillX + (pillW - cntSize.x) * 0.5f, pillY + (pillH - cntSize.y) * 0.5f),
                 vitro::colU32(pal.textMuted), cntBuf);
     if (vitro::gFonts.mono) ImGui::PopFont();
 
@@ -827,9 +873,11 @@ void drawRightSidebar(float winW, float winH, float visibleWidth, const vitro::U
         break;
       }
     }
-    ImGui::SetCursorScreenPos(ImVec2(sidebarX + curSidebarW - 56.0f, sidebarY + 3.0f));
-    if (vitro::iconButton("##filter_toggle", vitro::IconKind::Search, 22, 22, 11.5f, pal,
-                          gState.showFilterBar || gState.filterBuf[0] != '\0', false,
+    const float hdrBtn = std::round(22.0f * s);
+    const float hdrBtnY = sidebarY + (headerH - hdrBtn) * 0.5f;
+    ImGui::SetCursorScreenPos(ImVec2(sidebarX + curSidebarW - hdrBtn * 2.0f - 12.0f * s, hdrBtnY));
+    if (vitro::iconButton("##filter_toggle", vitro::IconKind::Search, hdrBtn, hdrBtn, 11.5f * s,
+                          pal, gState.showFilterBar || gState.filterBuf[0] != '\0', false,
                           vitro::tr(vitro::StrId::FilterLayersTip), "Cmd+F")) {
       gState.showFilterBar = !gState.showFilterBar;
       if (gState.showFilterBar) {
@@ -838,10 +886,10 @@ void drawRightSidebar(float winW, float winH, float visibleWidth, const vitro::U
         gState.filterBuf[0] = '\0';
       }
     }
-    ImGui::SetCursorScreenPos(ImVec2(sidebarX + curSidebarW - 31.0f, sidebarY + 3.0f));
+    ImGui::SetCursorScreenPos(ImVec2(sidebarX + curSidebarW - hdrBtn - 9.0f * s, hdrBtnY));
     if (vitro::iconButton("##vis_all",
-                          anyVisible ? vitro::IconKind::EyeAll : vitro::IconKind::EyeNone, 22, 22,
-                          12.5f, pal, false, false,
+                          anyVisible ? vitro::IconKind::EyeAll : vitro::IconKind::EyeNone, hdrBtn,
+                          hdrBtn, 12.5f * s, pal, false, false,
                           vitro::tr(anyVisible ? vitro::StrId::HideAllLayersTip
                                                : vitro::StrId::ShowAllLayersTip))) {
       setAllVisibility(!anyVisible);
@@ -851,11 +899,11 @@ void drawRightSidebar(float winW, float winH, float visibleWidth, const vitro::U
 
     // Collapsible compact search filter input
     if (gState.showFilterBar) {
-      const float filterH = 26.0f;
-      ImGui::SetCursorScreenPos(ImVec2(sidebarX + 10.0f, listTopY + 1.0f));
-      ImGui::PushItemWidth(curSidebarW - 20.0f);
+      const float filterH = std::round(26.0f * s);
+      ImGui::SetCursorScreenPos(ImVec2(sidebarX + 10.0f * s, listTopY + 1.0f));
+      ImGui::PushItemWidth(curSidebarW - 20.0f * s);
       if (vitro::gFonts.regular) ImGui::PushFont(vitro::gFonts.regular, 11.5f);
-      ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(7.0f, 3.0f));
+      ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(7.0f * s, 3.0f * s));
       if (gState.focusFilterNextFrame) {
         ImGui::SetKeyboardFocusHere();
         gState.focusFilterNextFrame = false;
@@ -868,7 +916,7 @@ void drawRightSidebar(float winW, float winH, float visibleWidth, const vitro::U
       listTopY += filterH;
     }
 
-    // Scrollable ultra-compact flat layer list (23px per row, zero color bars, zero eye column!)
+    // Scrollable ultra-compact flat layer list (23px*s per row, zero color bars, zero eye column!)
     float listAvailH = std::max(40.0f, (sidebarY + layersPaneH) - listTopY - 2.0f);
     ImGui::SetCursorScreenPos(ImVec2(sidebarX + 1.0f, listTopY));
 
@@ -878,13 +926,13 @@ void drawRightSidebar(float winW, float winH, float visibleWidth, const vitro::U
     if (ImGui::BeginChild("##LayersScroll", ImVec2(curSidebarW - 1.0f, listAvailH), false)) {
       if (gState.items.empty()) {
         if (vitro::gFonts.regular) ImGui::PushFont(vitro::gFonts.regular, 11.5f);
-        ImGui::SetCursorPos(ImVec2(14.0f, 16.0f));
-        ImGui::PushTextWrapPos(curSidebarW - 28.0f);
+        ImGui::SetCursorPos(ImVec2(14.0f * s, 16.0f * s));
+        ImGui::PushTextWrapPos(curSidebarW - 28.0f * s);
         ImGui::TextColored(pal.textMuted, "%s", vitro::tr(vitro::StrId::EmptyLayersHint));
         ImGui::PopTextWrapPos();
         if (vitro::gFonts.regular) ImGui::PopFont();
       } else {
-        const float rowH = 23.0f;
+        const float rowH = std::round(23.0f * s);
         const float innerW = ImGui::GetContentRegionAvail().x;
         ImDrawList* cdl = ImGui::GetWindowDrawList();
 
@@ -897,13 +945,11 @@ void drawRightSidebar(float winW, float winH, float visibleWidth, const vitro::U
           ImVec2 rowEnd(rowPos.x + innerW, rowPos.y + rowH);
           bool isSel = (gState.selectedIndex == i);
 
-          // Check row hover across entire row rect
           ImVec2 mp = ImGui::GetIO().MousePos;
           bool rowHovered = ImGui::IsWindowHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem) &&
                             mp.x >= rowPos.x && mp.x <= rowEnd.x && mp.y >= rowPos.y &&
                             mp.y < rowEnd.y;
 
-          // Flat background highlight (zero rounded cards!)
           if (isSel) {
             cdl->AddRectFilled(rowPos, rowEnd, vitro::colU32(pal.rowSelectedBg));
             cdl->AddRectFilled(rowPos, ImVec2(rowPos.x + 2.0f, rowEnd.y),
@@ -912,10 +958,11 @@ void drawRightSidebar(float winW, float winH, float visibleWidth, const vitro::U
             cdl->AddRectFilled(rowPos, rowEnd, vitro::colU32(pal.rowHoverBg));
           }
 
-          // 1. Clickable Solid/Hollow Geometry Icon (directly toggles visibility; Alt+Click = Solo)
-          const float iconBtnX = rowPos.x + 8.0f;
+          // 1. Clickable Solid/Hollow Geometry Icon
+          const float iconBtnX = rowPos.x + 8.0f * s;
+          const float iconBtnW = std::round(20.0f * s);
           ImGui::SetCursorScreenPos(ImVec2(iconBtnX, rowPos.y + 1.5f));
-          bool iconClicked = ImGui::InvisibleButton("##vis_icon", ImVec2(20.0f, rowH - 3.0f));
+          bool iconClicked = ImGui::InvisibleButton("##vis_icon", ImVec2(iconBtnW, rowH - 3.0f));
           bool iconHov = ImGui::IsItemHovered();
           if (iconHov) ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
           if (iconClicked) {
@@ -937,59 +984,63 @@ void drawRightSidebar(float winW, float winH, float visibleWidth, const vitro::U
           else
             gIcon = item.visible ? vitro::IconKind::PointsSolid : vitro::IconKind::PointsHidden;
 
-          ImVec4 gIconCol = item.visible ? (isSel ? pal.iconHovered : pal.iconDefault) : pal.iconHidden;
+          ImVec4 gIconCol =
+              item.visible ? (isSel ? pal.iconHovered : pal.iconDefault) : pal.iconHidden;
           if (iconHov) gIconCol = pal.accent;
-          vitro::drawVectorIcon(cdl, gIcon, ImVec2(iconBtnX + 10.0f, rowPos.y + rowH * 0.5f),
-                                11.5f, vitro::colU32(gIconCol));
+          vitro::drawVectorIcon(cdl, gIcon,
+                                ImVec2(iconBtnX + iconBtnW * 0.5f, rowPos.y + rowH * 0.5f),
+                                11.5f * s, vitro::colU32(gIconCol));
 
-          // 2. Right-side inline Opacity Scrubber Pill (always visible, compact 38x16)
-          const float pillW = 38.0f;
-          const float pillH = 16.0f;
-          const float pillXPos = rowEnd.x - pillW - 8.0f;
-          ImGui::SetCursorScreenPos(ImVec2(pillXPos, rowPos.y + (rowH - pillH) * 0.5f));
-          if (vitro::opacityScrubberPill("##row_op", &item.opacity, pillW, pillH, pal,
+          // 2. Right-side inline Opacity Scrubber Pill
+          const float rowPillW = std::round(38.0f * s);
+          const float rowPillH = std::round(16.0f * s);
+          const float pillXPos = rowEnd.x - rowPillW - 8.0f * s;
+          ImGui::SetCursorScreenPos(ImVec2(pillXPos, rowPos.y + (rowH - rowPillH) * 0.5f));
+          if (vitro::opacityScrubberPill("##row_op", &item.opacity, rowPillW, rowPillH, pal,
                                          !item.visible)) {
             applyItemOpacity(item, item.opacity);
           }
 
-          // 3. Progressive-disclosure quick actions right before the opacity pill:
-          //    - Active/Hovered row: [Wireframe (if mesh)] [Solo] [Close X]
-          //    - Unselected row with Wireframe ON: subtle persistent [Wireframe] indicator
-          float rightEdgeForText = pillXPos - 6.0f;
+          // 3. Progressive-disclosure quick actions right before the opacity pill
+          float rightEdgeForText = pillXPos - 6.0f * s;
           bool showQuickActions = (isSel || rowHovered);
+          const float actBtn = std::round(18.0f * s);
+          const float actStep = std::round(20.0f * s);
+          const float actY = rowPos.y + (rowH - actBtn) * 0.5f;
           if (showQuickActions) {
-            float ax = pillXPos - 22.0f;
-            ImGui::SetCursorScreenPos(ImVec2(ax, rowPos.y + 2.5f));
-            if (vitro::iconButton("##row_rm", vitro::IconKind::CloseX, 18, 18, 9.0f, pal, false,
-                                  true, vitro::tr(vitro::StrId::RemoveLayerTip))) {
+            float ax = pillXPos - actStep - 2.0f * s;
+            ImGui::SetCursorScreenPos(ImVec2(ax, actY));
+            if (vitro::iconButton("##row_rm", vitro::IconKind::CloseX, actBtn, actBtn, 9.0f * s,
+                                  pal, false, true, vitro::tr(vitro::StrId::RemoveLayerTip))) {
               removeIdx = i;
             }
-            ax -= 20.0f;
-            ImGui::SetCursorScreenPos(ImVec2(ax, rowPos.y + 2.5f));
-            if (vitro::iconButton("##row_solo", vitro::IconKind::SoloTarget, 18, 18, 10.5f, pal,
-                                  false, false, vitro::tr(vitro::StrId::SoloLayerTip), "S")) {
+            ax -= actStep;
+            ImGui::SetCursorScreenPos(ImVec2(ax, actY));
+            if (vitro::iconButton("##row_solo", vitro::IconKind::SoloTarget, actBtn, actBtn,
+                                  10.5f * s, pal, false, false,
+                                  vitro::tr(vitro::StrId::SoloLayerTip), "S")) {
               soloIdx = i;
             }
             if (item.kind == GeometryKind::SurfaceMesh) {
-              ax -= 20.0f;
-              ImGui::SetCursorScreenPos(ImVec2(ax, rowPos.y + 2.5f));
-              if (vitro::iconButton("##row_wire", vitro::IconKind::WireframeMini, 18, 18, 11.0f,
-                                    pal, item.wireframe, false,
+              ax -= actStep;
+              ImGui::SetCursorScreenPos(ImVec2(ax, actY));
+              if (vitro::iconButton("##row_wire", vitro::IconKind::WireframeMini, actBtn, actBtn,
+                                    11.0f * s, pal, item.wireframe, false,
                                     vitro::tr(vitro::StrId::ToggleWireframeTip), "W")) {
                 applyItemWireframe(item, !item.wireframe, item.edgeWidth);
               }
             }
-            rightEdgeForText = ax - 4.0f;
+            rightEdgeForText = ax - 4.0f * s;
           } else if (item.kind == GeometryKind::SurfaceMesh && item.wireframe) {
-            float wx = pillXPos - 20.0f;
+            float wx = pillXPos - actStep;
             vitro::drawVectorIcon(cdl, vitro::IconKind::WireframeMini,
-                                  ImVec2(wx + 8.0f, rowPos.y + rowH * 0.5f), 10.5f,
+                                  ImVec2(wx + 8.0f * s, rowPos.y + rowH * 0.5f), 10.5f * s,
                                   vitro::colU32(pal.accent, item.visible ? 0.85f : 0.35f));
-            rightEdgeForText = wx - 4.0f;
+            rightEdgeForText = wx - 4.0f * s;
           }
 
-          // 4. Clickable filename label (clips cleanly without overflowing controls)
-          float nameX = iconBtnX + 23.0f;
+          // 4. Clickable filename label
+          float nameX = iconBtnX + iconBtnW + 3.0f * s;
           float nameW = std::max(24.0f, rightEdgeForText - nameX);
           ImGui::SetCursorScreenPos(ImVec2(nameX, rowPos.y));
           if (ImGui::InvisibleButton("##select_row", ImVec2(nameW, rowH))) {
@@ -1009,7 +1060,6 @@ void drawRightSidebar(float winW, float winH, float visibleWidth, const vitro::U
                        item.name.c_str(), nullptr, 0.0f, &clipRect);
           if (vitro::gFonts.regular) ImGui::PopFont();
 
-          // Advance cursor cleanly to next row
           ImGui::SetCursorScreenPos(ImVec2(rowPos.x, rowPos.y + rowH));
           ImGui::PopID();
         }
@@ -1030,7 +1080,8 @@ void drawRightSidebar(float winW, float winH, float visibleWidth, const vitro::U
       ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeNS);
     }
     if (splitAct) {
-      gState.propertiesHeight -= ImGui::GetIO().MouseDelta.y;
+      gState.propertiesHeight -= ImGui::GetIO().MouseDelta.y / std::max(0.5f, s);
+      gState.propertiesHeight = std::clamp(gState.propertiesHeight, 175.0f, 520.0f);
     }
     dl->AddLine(ImVec2(sidebarX + 1.0f, splitY + 0.5f),
                 ImVec2(sidebarX + curSidebarW, splitY + 0.5f),
@@ -1039,12 +1090,12 @@ void drawRightSidebar(float winW, float winH, float visibleWidth, const vitro::U
 
     // ==================== LOWER PANE: PROPERTIES ====================
     const float propTopY = splitY + 1.0f;
-    const float propHeaderH = 28.0f;
+    const float propHeaderH = std::round(28.0f * s);
 
     const char* propHdr = vitro::tr(vitro::StrId::PropertiesHeader);
     if (vitro::gFonts.regular) ImGui::PushFont(vitro::gFonts.regular, 10.5f);
     ImVec2 propLblSize = ImGui::CalcTextSize(propHdr);
-    dl->AddText(ImVec2(sidebarX + 12.0f, propTopY + (propHeaderH - propLblSize.y) * 0.5f),
+    dl->AddText(ImVec2(sidebarX + 12.0f * s, propTopY + (propHeaderH - propLblSize.y) * 0.5f),
                 vitro::colU32(pal.textMuted), propHdr);
     if (vitro::gFonts.regular) ImGui::PopFont();
 
@@ -1056,38 +1107,41 @@ void drawRightSidebar(float winW, float winH, float visibleWidth, const vitro::U
     if (sel) {
       if (vitro::gFonts.regular) ImGui::PushFont(vitro::gFonts.regular, 11.5f);
       ImVec2 fnSize = ImGui::CalcTextSize(sel->name.c_str());
-      float fnMaxW = curSidebarW - 108.0f;
-      float fnX = std::max(sidebarX + 96.0f, sidebarX + curSidebarW - 12.0f - fnSize.x);
-      ImVec4 clipFn(sidebarX + 96.0f, propTopY, sidebarX + curSidebarW - 12.0f,
-                    propTopY + propHeaderH);
+      float fnLeft = sidebarX + std::round(96.0f * s);
+      float fnRight = sidebarX + curSidebarW - 12.0f * s;
+      float fnMaxW = std::max(40.0f, fnRight - fnLeft);
+      float fnX = std::max(fnLeft, fnRight - fnSize.x);
+      ImVec4 clipFn(fnLeft, propTopY, fnRight, propTopY + propHeaderH);
       dl->AddText(ImGui::GetFont(), ImGui::GetFontSize(),
                   ImVec2(fnX, propTopY + (propHeaderH - fnSize.y) * 0.5f),
                   vitro::colU32(pal.textSecondary), sel->name.c_str(), nullptr, 0.0f, &clipFn);
       if (vitro::gFonts.regular) ImGui::PopFont();
 
-      // Hover tooltip for full path + format
-      ImGui::SetCursorScreenPos(ImVec2(sidebarX + 96.0f, propTopY));
+      ImGui::SetCursorScreenPos(ImVec2(fnLeft, propTopY));
       ImGui::InvisibleButton("##sel_name_tip", ImVec2(fnMaxW, propHeaderH));
       vitro::showDelayedTooltip(sel->filepath.c_str(), sel->format.c_str(), pal);
 
       // Compact 2-column property grid
-      const float lblX = sidebarX + 12.0f;
-      const float ctrlX = sidebarX + 86.0f;
-      const float ctrlW = curSidebarW - 98.0f;
-      const float rowStep = 26.0f;
-      float py = propTopY + propHeaderH + 4.0f;
+      const float lblX = sidebarX + std::round(12.0f * s);
+      const float ctrlX = sidebarX + std::round(86.0f * s);
+      const float ctrlW = curSidebarW - std::round(98.0f * s);
+      const float rowStep = std::round(26.0f * s);
+      const float ctrlH = std::round(21.0f * s);
+      const float sliderH = std::round(18.0f * s);
+      const float toggleH = std::round(16.0f * s);
+      float py = propTopY + propHeaderH + 4.0f * s;
 
       auto drawPropLabel = [&](const char* txt, float y) {
         if (vitro::gFonts.regular) ImGui::PushFont(vitro::gFonts.regular, 11.5f);
-        ImVec2 s = ImGui::CalcTextSize(txt);
-        dl->AddText(ImVec2(lblX, y + (20.0f - s.y) * 0.5f), vitro::colU32(pal.textSecondary), txt);
+        ImVec2 sz = ImGui::CalcTextSize(txt);
+        dl->AddText(ImVec2(lblX, y + (ctrlH - sz.y) * 0.5f), vitro::colU32(pal.textSecondary), txt);
         if (vitro::gFonts.regular) ImGui::PopFont();
       };
 
       // Row 1: Opacity
       drawPropLabel(vitro::tr(vitro::StrId::PropOpacity), py);
-      ImGui::SetCursorScreenPos(ImVec2(ctrlX, py + 1.0f));
-      if (vitro::thinSlider("##prop_op", &sel->opacity, 0.0f, 1.0f, ctrlW - 38.0f, pal)) {
+      ImGui::SetCursorScreenPos(ImVec2(ctrlX, py + (ctrlH - sliderH) * 0.5f));
+      if (vitro::thinSlider("##prop_op", &sel->opacity, 0.0f, 1.0f, ctrlW - 38.0f * s, pal)) {
         if (gState.applyToVisible) {
           for (auto& it : gState.items) {
             if (it.visible) applyItemOpacity(it, sel->opacity);
@@ -1100,7 +1154,7 @@ void drawRightSidebar(float winW, float winH, float visibleWidth, const vitro::U
       std::snprintf(opBuf, sizeof(opBuf), "%d%%", static_cast<int>(std::round(sel->opacity * 100.0f)));
       if (vitro::gFonts.mono) ImGui::PushFont(vitro::gFonts.mono, 11.0f);
       ImVec2 opSz = ImGui::CalcTextSize(opBuf);
-      dl->AddText(ImVec2(ctrlX + ctrlW - opSz.x, py + (20.0f - opSz.y) * 0.5f),
+      dl->AddText(ImVec2(ctrlX + ctrlW - opSz.x, py + (ctrlH - opSz.y) * 0.5f),
                   vitro::colU32(pal.textPrimary), opBuf);
       if (vitro::gFonts.mono) ImGui::PopFont();
       py += rowStep;
@@ -1113,7 +1167,7 @@ void drawRightSidebar(float winW, float winH, float visibleWidth, const vitro::U
         int shIdx = sel->smoothShade ? 0 : 1;
         const char* shLabels[2] = {vitro::tr(vitro::StrId::PropSmooth),
                                    vitro::tr(vitro::StrId::PropFlat)};
-        if (vitro::segmentedControl("##prop_shade", &shIdx, shLabels, 2, ctrlW, 21.0f, pal,
+        if (vitro::segmentedControl("##prop_shade", &shIdx, shLabels, 2, ctrlW, ctrlH, pal,
                                     gState.darkMode)) {
           bool sm = (shIdx == 0);
           if (gState.applyToVisible) {
@@ -1130,11 +1184,13 @@ void drawRightSidebar(float winW, float winH, float visibleWidth, const vitro::U
 
       // Row 3: Color swatch + [Uniform | Vertex]
       drawPropLabel(vitro::tr(vitro::StrId::PropColor), py);
-      ImGui::SetCursorScreenPos(ImVec2(ctrlX, py + 1.0f));
+      const float swW = std::round(20.0f * s);
+      const float swH = std::round(19.0f * s);
+      ImGui::SetCursorScreenPos(ImVec2(ctrlX, py + (ctrlH - swH) * 0.5f));
       ImVec4 swCol(sel->color[0], sel->color[1], sel->color[2], 1.0f);
       ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 4.0f);
       if (ImGui::ColorButton("##prop_swatch", swCol, ImGuiColorEditFlags_NoTooltip,
-                             ImVec2(20.0f, 19.0f))) {
+                             ImVec2(swW, swH))) {
         ImGui::OpenPopup("##ColorPickerPop");
       }
       ImGui::PopStyleVar();
@@ -1142,7 +1198,7 @@ void drawRightSidebar(float winW, float winH, float visibleWidth, const vitro::U
       vitro::showDelayedTooltip(vitro::tr(vitro::StrId::PropPickColorTip), nullptr, pal);
 
       if (ImGui::BeginPopup("##ColorPickerPop")) {
-        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(8, 8));
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(8.0f * s, 8.0f * s));
         if (ImGui::ColorPicker3("##picker", sel->color.data(),
                                 ImGuiColorEditFlags_NoSidePreview |
                                     ImGuiColorEditFlags_NoSmallPreview)) {
@@ -1153,12 +1209,13 @@ void drawRightSidebar(float winW, float winH, float visibleWidth, const vitro::U
         ImGui::EndPopup();
       }
 
-      ImGui::SetCursorScreenPos(ImVec2(ctrlX + 26.0f, py));
+      const float swGap = swW + std::round(6.0f * s);
+      ImGui::SetCursorScreenPos(ImVec2(ctrlX + swGap, py));
       if (vitro::gFonts.regular) ImGui::PushFont(vitro::gFonts.regular, 11.0f);
       int colMode = (sel->hasVertexColors && sel->showVertexColors) ? 1 : 0;
       const char* colLabels[2] = {vitro::tr(vitro::StrId::PropUniform),
                                   vitro::tr(vitro::StrId::PropVertex)};
-      if (vitro::segmentedControl("##prop_colmode", &colMode, colLabels, 2, ctrlW - 26.0f, 21.0f,
+      if (vitro::segmentedControl("##prop_colmode", &colMode, colLabels, 2, ctrlW - swGap, ctrlH,
                                   pal, gState.darkMode)) {
         if (colMode == 1 && !sel->hasVertexColors) {
           showToast(vitro::tr(vitro::StrId::ToastNoVertexColors));
@@ -1172,7 +1229,7 @@ void drawRightSidebar(float winW, float winH, float visibleWidth, const vitro::U
       if (sel->kind == GeometryKind::SurfaceMesh) {
         // Row 4: Wireframe toggle + edge width
         drawPropLabel(vitro::tr(vitro::StrId::PropWireframe), py);
-        ImGui::SetCursorScreenPos(ImVec2(ctrlX, py + 2.0f));
+        ImGui::SetCursorScreenPos(ImVec2(ctrlX, py + (ctrlH - toggleH) * 0.5f));
         bool wf = sel->wireframe;
         if (vitro::macToggleSwitch("##prop_wire", &wf, pal)) {
           if (gState.applyToVisible) {
@@ -1185,15 +1242,14 @@ void drawRightSidebar(float winW, float winH, float visibleWidth, const vitro::U
           }
         }
 
-        // Right-aligned draggable edge width readout (e.g. "1.0 px")
         char ewBuf[16];
         std::snprintf(ewBuf, sizeof(ewBuf), "%.1f px", sel->edgeWidth);
         if (vitro::gFonts.mono) ImGui::PushFont(vitro::gFonts.mono, 11.0f);
         ImVec2 ewSz = ImGui::CalcTextSize(ewBuf);
-        float ewW = ewSz.x + 8.0f;
+        float ewW = ewSz.x + 8.0f * s;
         float ewX = ctrlX + ctrlW - ewW;
         ImGui::SetCursorScreenPos(ImVec2(ewX, py + 1.0f));
-        ImGui::InvisibleButton("##edge_w_drag", ImVec2(ewW, 18.0f));
+        ImGui::InvisibleButton("##edge_w_drag", ImVec2(ewW, ctrlH - 2.0f));
         if (ImGui::IsItemHovered() || ImGui::IsItemActive()) {
           ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeEW);
         }
@@ -1204,7 +1260,7 @@ void drawRightSidebar(float winW, float winH, float visibleWidth, const vitro::U
             if (sel->wireframe) applyItemWireframe(*sel, true, sel->edgeWidth);
           }
         }
-        dl->AddText(ImVec2(ctrlX + ctrlW - ewSz.x, py + (20.0f - ewSz.y) * 0.5f),
+        dl->AddText(ImVec2(ctrlX + ctrlW - ewSz.x, py + (ctrlH - ewSz.y) * 0.5f),
                     vitro::colU32(sel->wireframe ? pal.textPrimary : pal.textMuted), ewBuf);
         vitro::showDelayedTooltip(vitro::tr(vitro::StrId::PropEdgeWidthTip), nullptr, pal);
         if (vitro::gFonts.mono) ImGui::PopFont();
@@ -1218,7 +1274,7 @@ void drawRightSidebar(float winW, float winH, float visibleWidth, const vitro::U
         const char* bfLabels[3] = {vitro::tr(vitro::StrId::PropSame),
                                    vitro::tr(vitro::StrId::PropDiff),
                                    vitro::tr(vitro::StrId::PropCull)};
-        if (vitro::segmentedControl("##prop_bf", &bfIdx, bfLabels, 3, ctrlW, 21.0f, pal,
+        if (vitro::segmentedControl("##prop_bf", &bfIdx, bfLabels, 3, ctrlW, ctrlH, pal,
                                     gState.darkMode)) {
           if (gState.applyToVisible) {
             for (auto& it : gState.items) {
@@ -1233,10 +1289,11 @@ void drawRightSidebar(float winW, float winH, float visibleWidth, const vitro::U
       } else {
         // CurveNetwork or PointCloud: Radius slider
         drawPropLabel(vitro::tr(vitro::StrId::PropRadius), py);
-        ImGui::SetCursorScreenPos(ImVec2(ctrlX, py + 1.0f));
+        ImGui::SetCursorScreenPos(ImVec2(ctrlX, py + (ctrlH - sliderH) * 0.5f));
         float minR = (sel->kind == GeometryKind::CurveNetwork) ? 0.0002f : 0.0003f;
         float maxR = (sel->kind == GeometryKind::CurveNetwork) ? 0.03f : 0.05f;
-        if (vitro::thinSlider("##prop_rad", &sel->radius, minR, maxR, ctrlW - 46.0f, pal, true)) {
+        if (vitro::thinSlider("##prop_rad", &sel->radius, minR, maxR, ctrlW - 46.0f * s, pal,
+                              true)) {
           if (gState.applyToVisible) {
             for (auto& it : gState.items) {
               if (it.visible && it.kind == sel->kind) applyItemRadius(it, sel->radius);
@@ -1249,31 +1306,37 @@ void drawRightSidebar(float winW, float winH, float visibleWidth, const vitro::U
         std::snprintf(rBuf, sizeof(rBuf), "%.4f", sel->radius);
         if (vitro::gFonts.mono) ImGui::PushFont(vitro::gFonts.mono, 10.5f);
         ImVec2 rSz = ImGui::CalcTextSize(rBuf);
-        dl->AddText(ImVec2(ctrlX + ctrlW - rSz.x, py + (20.0f - rSz.y) * 0.5f),
+        dl->AddText(ImVec2(ctrlX + ctrlW - rSz.x, py + (ctrlH - rSz.y) * 0.5f),
                     vitro::colU32(pal.textPrimary), rBuf);
         if (vitro::gFonts.mono) ImGui::PopFont();
         py += rowStep;
       }
 
       // Bottom footer bar inside Properties
-      const float footH = 32.0f;
+      const float footH = std::round(32.0f * s);
       const float footY = sidebarY + sidebarH - footH;
       dl->AddLine(ImVec2(sidebarX + 1.0f, footY), ImVec2(sidebarX + curSidebarW, footY),
                   vitro::colU32(pal.divider), 1.0f);
 
       if (vitro::gFonts.regular) ImGui::PushFont(vitro::gFonts.regular, 11.0f);
-      ImGui::SetCursorScreenPos(ImVec2(lblX, footY + 7.5f));
+      ImGui::SetCursorScreenPos(ImVec2(lblX, footY + (footH - std::round(16.0f * s)) * 0.5f));
       vitro::flatCheckbox("##apply_vis", vitro::tr(vitro::StrId::PropApplyToVisible),
                           &gState.applyToVisible, pal);
 
       // Right-aligned flat text buttons: Solo | Remove
+      const float footBtnH = std::round(21.0f * s);
+      const float footBtnY = footY + (footH - footBtnH) * 0.5f;
+      const float rmW = std::round(50.0f * s);
+      const float soloW = std::round(40.0f * s);
+
       ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0, 0, 0, 0));
       ImGui::PushStyleColor(ImGuiCol_ButtonHovered, pal.surfaceHover);
       ImGui::PushStyleColor(ImGuiCol_ButtonActive, pal.surfacePressed);
       ImGui::PushStyleColor(ImGuiCol_Text, pal.textSecondary);
       std::string soloLbl = std::string(vitro::tr(vitro::StrId::PropSolo)) + "##foot";
-      ImGui::SetCursorScreenPos(ImVec2(sidebarX + curSidebarW - 102.0f, footY + 5.5f));
-      if (ImGui::Button(soloLbl.c_str(), ImVec2(40.0f, 21.0f))) {
+      ImGui::SetCursorScreenPos(
+          ImVec2(sidebarX + curSidebarW - rmW - soloW - 12.0f * s, footBtnY));
+      if (ImGui::Button(soloLbl.c_str(), ImVec2(soloW, footBtnH))) {
         toggleSoloItem(gState.selectedIndex);
       }
       if (ImGui::IsItemHovered()) ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
@@ -1284,8 +1347,8 @@ void drawRightSidebar(float winW, float winH, float visibleWidth, const vitro::U
       ImGui::PushStyleColor(ImGuiCol_ButtonActive, pal.dangerHoverBg);
       ImGui::PushStyleColor(ImGuiCol_Text, pal.danger);
       std::string rmLbl = std::string(vitro::tr(vitro::StrId::PropRemove)) + "##foot";
-      ImGui::SetCursorScreenPos(ImVec2(sidebarX + curSidebarW - 58.0f, footY + 5.5f));
-      if (ImGui::Button(rmLbl.c_str(), ImVec2(50.0f, 21.0f))) {
+      ImGui::SetCursorScreenPos(ImVec2(sidebarX + curSidebarW - rmW - 8.0f * s, footBtnY));
+      if (ImGui::Button(rmLbl.c_str(), ImVec2(rmW, footBtnH))) {
         removeItemAt(gState.selectedIndex);
       }
       if (ImGui::IsItemHovered()) ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
@@ -1294,7 +1357,7 @@ void drawRightSidebar(float winW, float winH, float visibleWidth, const vitro::U
       if (vitro::gFonts.regular) ImGui::PopFont();
     } else {
       if (vitro::gFonts.regular) ImGui::PushFont(vitro::gFonts.regular, 11.5f);
-      ImGui::SetCursorScreenPos(ImVec2(sidebarX + 12.0f, propTopY + propHeaderH + 8.0f));
+      ImGui::SetCursorScreenPos(ImVec2(sidebarX + 12.0f * s, propTopY + propHeaderH + 8.0f * s));
       ImGui::TextColored(pal.textMuted, "%s", vitro::tr(vitro::StrId::SelectLayerHint));
       if (vitro::gFonts.regular) ImGui::PopFont();
     }
@@ -1305,17 +1368,16 @@ void drawRightSidebar(float winW, float winH, float visibleWidth, const vitro::U
 }
 
 void drawViewportHud(float winH, const vitro::UiPalette& pal) {
+  const float s = vitro::getUiScale();
   ImDrawList* dl = ImGui::GetBackgroundDrawList();
 
   if (gState.settings.showViewportHud) {
-    // Live 3D XYZ orientation triad at bottom-left
-    ImVec2 triadCenter(28.0f, winH - 26.0f);
-    vitro::drawOrientationTriad(dl, triadCenter, 14.0f, polyscope::view::getCameraViewMatrix());
+    ImVec2 triadCenter(std::round(28.0f * s), winH - std::round(26.0f * s));
+    vitro::drawOrientationTriad(dl, triadCenter, 14.0f * s, polyscope::view::getCameraViewMatrix());
 
-    // Whisper-quiet borderless telemetry text with crisp vector separator dots
     if (vitro::gFonts.mono) ImGui::PushFont(vitro::gFonts.mono, 11.0f);
-    float tx = 64.0f;
-    float cy = winH - 26.0f;
+    float tx = std::round(64.0f * s);
+    float cy = winH - std::round(26.0f * s);
     ImU32 txtCol = vitro::colU32(pal.hudText);
     ImU32 dotCol = vitro::colU32(pal.hudText, 0.55f);
 
@@ -1333,9 +1395,9 @@ void drawViewportHud(float winH, const vitro::UiPalette& pal) {
 
       for (size_t i = 0; i < parts.size(); ++i) {
         if (i > 0) {
-          tx += 7.0f;
-          dl->AddCircleFilled(ImVec2(tx, cy), 1.4f, dotCol, 8);
-          tx += 7.0f;
+          tx += 7.0f * s;
+          dl->AddCircleFilled(ImVec2(tx, cy), 1.4f * s, dotCol, 8);
+          tx += 7.0f * s;
         }
         ImVec2 sz = ImGui::CalcTextSize(parts[i].c_str());
         dl->AddText(ImVec2(tx, cy - sz.y * 0.5f), txtCol, parts[i].c_str());
@@ -1355,12 +1417,14 @@ void drawViewportHud(float winH, const vitro::UiPalette& pal) {
     if (vitro::gFonts.regular) ImGui::PushFont(vitro::gFonts.regular, 11.0f);
     float alpha = static_cast<float>(std::clamp(rem / 0.35, 0.0, 1.0));
     ImVec2 tsz = ImGui::CalcTextSize(gState.toastText.c_str());
-    ImVec2 tp(16.0f, winH - 64.0f);
-    dl->AddRectFilled(tp, ImVec2(tp.x + tsz.x + 16.0f, tp.y + tsz.y + 8.0f),
+    float padX = std::round(8.0f * s);
+    float padY = std::round(4.0f * s);
+    ImVec2 tp(std::round(16.0f * s), winH - std::round(64.0f * s));
+    dl->AddRectFilled(tp, ImVec2(tp.x + tsz.x + padX * 2.0f, tp.y + tsz.y + padY * 2.0f),
                       vitro::colU32(pal.toastBg, alpha), 5.0f);
-    dl->AddRect(tp, ImVec2(tp.x + tsz.x + 16.0f, tp.y + tsz.y + 8.0f),
+    dl->AddRect(tp, ImVec2(tp.x + tsz.x + padX * 2.0f, tp.y + tsz.y + padY * 2.0f),
                 vitro::colU32(pal.dividerStrong, alpha), 5.0f, 0, 1.0f);
-    dl->AddText(ImVec2(tp.x + 8.0f, tp.y + 4.0f), vitro::colU32(pal.toastText, alpha),
+    dl->AddText(ImVec2(tp.x + padX, tp.y + padY), vitro::colU32(pal.toastText, alpha),
                 gState.toastText.c_str());
     if (vitro::gFonts.regular) ImGui::PopFont();
   }
@@ -1369,6 +1433,7 @@ void drawViewportHud(float winH, const vitro::UiPalette& pal) {
 void renderVitroUI() {
   if (!gState.isHeadlessRun && !gState.nativeChromeConfigured) {
     gState.unifiedTitlebar = vitro::configureNativeTitlebar(gState.darkMode);
+    vitro::updateNativeTitlebarTheme(gState.darkMode, currentTopBarHeight());
     vitro::setupNativeAppMenu([]() { gState.settingsUi.isOpen = true; }, vitro::isChinese());
     gState.nativeChromeConfigured = true;
   }
@@ -1384,7 +1449,7 @@ void renderVitroUI() {
   float sidebarT = gState.snapAnimations
                        ? (gState.sidebarOpen ? 1.0f : 0.0f)
                        : vitro::smoothAnim(kSidebarAnimId, gState.sidebarOpen ? 1.0f : 0.0f, 16.0f);
-  float visibleSidebarW = kSidebarExpandedWidth * sidebarT;
+  float visibleSidebarW = currentSidebarWidth() * sidebarT;
 
   drawViewportHud(winH, pal);
   drawTopToolbar(winW, pal);
@@ -1396,6 +1461,10 @@ void renderVitroUI() {
     persistSettingsIfEnabled();
   };
   scbs.onThemeChanged = []() {
+    applyThemeFromSettings();
+    persistSettingsIfEnabled();
+  };
+  scbs.onUiScaleChanged = []() {
     applyThemeFromSettings();
     persistSettingsIfEnabled();
   };
@@ -1585,6 +1654,24 @@ int runEndToEndTests(const std::vector<std::string>& paths) {
   std::strncpy(gState.settingsUi.searchBuf, "透明", sizeof(gState.settingsUi.searchBuf) - 1);
   polyscope::frameTick();
   gState.settingsUi.searchBuf[0] = '\0';
+
+  // 11d. Live UI scale adjustment & clamping (85%..130%, calibrated 100% = 1.10x baseline)
+  setUiScaleAndPersist(1.50f);
+  ok &= check(std::fabs(gState.settings.uiScale - 1.30f) < 1e-4f &&
+                  std::fabs(vitro::getUiScale() - 1.30f * vitro::kUiScaleBaseline) < 1e-4f &&
+                  std::fabs(ImGui::GetStyle().FontScaleMain - 1.30f * vitro::kUiScaleBaseline) <
+                      1e-3f,
+              "UI scale clamps max to 130% and updates FontScaleMain immediately");
+  polyscope::frameTick();
+  setUiScaleAndPersist(0.50f);
+  ok &= check(std::fabs(gState.settings.uiScale - 0.85f) < 1e-4f &&
+                  std::fabs(vitro::getUiScale() - 0.85f * vitro::kUiScaleBaseline) < 1e-4f &&
+                  std::fabs(ImGui::GetStyle().FontScaleMain - 0.85f * vitro::kUiScaleBaseline) <
+                      1e-3f,
+              "UI scale clamps min to 85% and updates FontScaleMain immediately");
+  polyscope::frameTick();
+  setUiScaleAndPersist(1.0f);
+
   gState.settingsUi.isOpen = false;
   polyscope::frameTick();
   ok &= check(!gState.settingsUi.isOpen,
@@ -1717,15 +1804,30 @@ int runVisualCapture(const std::vector<std::string>& paths, const std::string& o
   gState.settingsUi.activeCategory = 2;
   settleAndSnap("05_dark_settings_defaults_zh.png", 6);
 
-  // 6. Dark Theme + English + Settings Modal (Shortcuts tab)
+  // 6. Dark Theme + Simplified Chinese + Settings Modal at 125% UI Scale (live proportional scaling)
+  gState.settings.language = vitro::LanguagePref::ZhCN;
+  applyLanguageFromSettings();
+  gState.settings.theme = vitro::ThemePref::Dark;
+  gState.settings.uiScale = 1.25f;
+  applyThemeFromSettings();
+  gState.settingsUi.isOpen = true;
+  gState.settingsUi.activeCategory = 0;
+  settleAndSnap("06_dark_settings_scale125_zh.png", 6);
+
+  // 7. Light Theme + English + Settings Modal at 85% UI Scale (compact minimum bound)
   gState.settings.language = vitro::LanguagePref::En;
   applyLanguageFromSettings();
+  gState.settings.theme = vitro::ThemePref::Light;
+  gState.settings.uiScale = 0.85f;
+  applyThemeFromSettings();
   gState.settingsUi.isOpen = true;
-  gState.settingsUi.activeCategory = 3;
-  settleAndSnap("06_dark_settings_shortcuts_en.png", 6);
+  gState.settingsUi.activeCategory = 1;
+  settleAndSnap("07_light_settings_scale85_en.png", 6);
 
+  gState.settings.uiScale = 1.0f;
+  applyThemeFromSettings();
   polyscope::shutdown();
-  std::cout << "[CAPTURE-UI] Saved 6 visual audit screenshots to " << outDir << std::endl;
+  std::cout << "[CAPTURE-UI] Saved 7 visual audit screenshots to " << outDir << std::endl;
   return 0;
 }
 
@@ -1815,7 +1917,9 @@ int main(int argc, char** argv) {
   polyscope::options::usePrefsFile = false;
   polyscope::options::displayMessagePopups = false;
   polyscope::options::prepareImGuiFontsCallback = vitro::loadVitroFonts;
-  polyscope::options::configureImGuiStyleCallback = []() { vitro::applyTheme(gState.darkMode); };
+  polyscope::options::configureImGuiStyleCallback = []() {
+    vitro::applyTheme(gState.darkMode, gState.settings.uiScale);
+  };
 
   if (headlessVerify || e2eTest) {
     gState.isHeadlessRun = true;
@@ -1827,7 +1931,7 @@ int main(int argc, char** argv) {
   }
 
   polyscope::view::setWindowSize(1440, 860);
-  vitro::applyTheme(gState.darkMode);
+  vitro::applyTheme(gState.darkMode, gState.settings.uiScale);
   applyRenderSettingsToPolyscope();
 
   polyscope::state::userCallback = renderVitroUI;

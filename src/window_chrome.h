@@ -11,8 +11,8 @@ namespace vitro {
 // On Windows: applies DWM immersive dark/light titlebar tint (returns false -> keep normal titlebar).
 bool configureNativeTitlebar(bool darkMode);
 
-// Updates native titlebar appearance when toggling Dark/Light theme at runtime.
-void updateNativeTitlebarTheme(bool darkMode);
+// Updates native titlebar appearance & traffic light vertical alignment when theme or UI scale changes.
+void updateNativeTitlebarTheme(bool darkMode, float topBarHeight = 38.0f);
 
 // Initiates native OS window drag when dragging empty space of the unified macOS top bar.
 void beginNativeWindowDrag();

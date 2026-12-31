@@ -7,7 +7,7 @@ if(POLICY CMP0069)
   cmake_policy(SET CMP0069 NEW)
 endif()
 
-project(VitroMesh LANGUAGES C CXX)
+project(VitroMesh VERSION 0.1.0 LANGUAGES C CXX)
 
 if(APPLE)
   enable_language(OBJCXX)
@@ -110,6 +110,10 @@ add_executable(VitroMesh ${VIEWER_SOURCES})
 target_include_directories(VitroMesh PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}/src
   ${CMAKE_CURRENT_SOURCE_DIR}/deps/polyscope/deps/happly
+)
+
+target_compile_definitions(VitroMesh PRIVATE
+  VITROMESH_VERSION="${PROJECT_VERSION}"
 )
 
 target_link_libraries(VitroMesh PRIVATE polyscope)

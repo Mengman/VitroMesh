@@ -11,7 +11,7 @@ namespace fs = std::filesystem;
 namespace vitro {
 
 bool configureNativeTitlebar(bool) { return false; }
-void updateNativeTitlebarTheme(bool) {}
+void updateNativeTitlebarTheme(bool, float) {}
 void beginNativeWindowDrag() {}
 void performNativeTitlebarDoubleClick() {}
 

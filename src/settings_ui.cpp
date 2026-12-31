@@ -39,32 +39,34 @@ bool matchesSettingQuery(const std::string& queryLower, StrId titleId, StrId des
 }
 
 // Draws a crisp single setting row: left (title + 1-line muted desc), right (aligned control),
-// bottom 1px hairline divider. Zero card boxes.
+// bottom 1px hairline divider. Zero card boxes; scales proportionally with getUiScale().
 template <typename DrawControlFn>
-void drawSettingRow(ImDrawList* dl, float rowX, float rowW, const UiPalette& pal, StrId titleId,
-                    StrId descId, float controlW, DrawControlFn&& drawControl,
+void drawSettingRow(ImDrawList* dl, float rowX, float rowW, float s, const UiPalette& pal,
+                    StrId titleId, StrId descId, float controlW, DrawControlFn&& drawControl,
                     bool drawBottomDivider = true) {
-  const float rowH = 54.0f;
+  const float rowH = std::round(54.0f * s);
   ImVec2 startPos = ImGui::GetCursorScreenPos();
   float y = startPos.y;
 
-  const float textMaxW = std::max(120.0f, rowW - controlW - 22.0f);
+  const float textMaxW = std::max(100.0f * s, rowW - controlW - 20.0f * s);
   const char* titleTxt = tr(titleId);
   const char* descTxt = tr(descId);
 
-  // Title (11.5px primary)
+  // Title (11.5px * FontScaleMain)
   if (gFonts.regular) ImGui::PushFont(gFonts.regular, 11.5f);
   ImVec2 titleSz = ImGui::CalcTextSize(titleTxt);
-  ImVec4 titleClip(rowX, y, rowX + textMaxW, y + 26.0f);
-  dl->AddText(ImGui::GetFont(), ImGui::GetFontSize(), ImVec2(rowX, y + 10.0f),
+  float topPad = std::round(10.0f * s);
+  ImVec4 titleClip(rowX, y, rowX + textMaxW, y + topPad + titleSz.y + 4.0f * s);
+  dl->AddText(ImGui::GetFont(), ImGui::GetFontSize(), ImVec2(rowX, y + topPad),
               colU32(pal.textPrimary), titleTxt, nullptr, 0.0f, &titleClip);
   if (gFonts.regular) ImGui::PopFont();
 
-  // Description (10.0px muted)
+  // Description (10.0px * FontScaleMain)
   if (gFonts.regular) ImGui::PushFont(gFonts.regular, 10.0f);
-  ImVec4 descClip(rowX, y + 24.0f, rowX + textMaxW, y + rowH - 4.0f);
-  dl->AddText(ImGui::GetFont(), ImGui::GetFontSize(), ImVec2(rowX, y + 10.0f + titleSz.y + 3.5f),
-              colU32(pal.textMuted), descTxt, nullptr, 0.0f, &descClip);
+  float descY = y + topPad + titleSz.y + 3.5f * s;
+  ImVec4 descClip(rowX, descY - 2.0f, rowX + textMaxW, y + rowH - 3.0f * s);
+  dl->AddText(ImGui::GetFont(), ImGui::GetFontSize(), ImVec2(rowX, descY), colU32(pal.textMuted),
+              descTxt, nullptr, 0.0f, &descClip);
   if (gFonts.regular) ImGui::PopFont();
 
   // Right-aligned control vertically centered in the row
@@ -80,36 +82,36 @@ void drawSettingRow(ImDrawList* dl, float rowX, float rowW, const UiPalette& pal
   ImGui::SetCursorScreenPos(ImVec2(rowX, y + rowH));
 }
 
-void drawSearchCategoryBanner(ImDrawList* dl, float rowX, float rowW, const UiPalette& pal,
+void drawSearchCategoryBanner(ImDrawList* dl, float rowX, float rowW, float s, const UiPalette& pal,
                               StrId catId) {
   ImVec2 pos = ImGui::GetCursorScreenPos();
-  float h = 24.0f;
+  float h = std::round(24.0f * s);
   if (gFonts.regular) ImGui::PushFont(gFonts.regular, 10.0f);
-  dl->AddText(ImVec2(rowX, pos.y + 8.0f), colU32(pal.accent), tr(catId));
+  dl->AddText(ImVec2(rowX, pos.y + 7.0f * s), colU32(pal.accent), tr(catId));
   if (gFonts.regular) ImGui::PopFont();
   dl->AddLine(ImVec2(rowX, pos.y + h - 0.5f), ImVec2(rowX + rowW, pos.y + h - 0.5f),
               colU32(pal.divider, 0.65f), 1.0f);
   ImGui::SetCursorScreenPos(ImVec2(rowX, pos.y + h));
 }
 
-void drawKeycapBadge(ImDrawList* dl, float rightX, float centerY, const char* keys,
+void drawKeycapBadge(ImDrawList* dl, float rightX, float centerY, float s, const char* keys,
                      const UiPalette& pal) {
   if (gFonts.mono) ImGui::PushFont(gFonts.mono, 10.0f);
   ImVec2 sz = ImGui::CalcTextSize(keys);
-  float padX = 7.0f;
-  float h = 20.0f;
+  float padX = 7.0f * s;
+  float h = std::round(20.0f * s);
   float w = sz.x + padX * 2.0f;
   ImVec2 p0(rightX - w, centerY - h * 0.5f);
   ImVec2 p1(rightX, centerY + h * 0.5f);
-  dl->AddRectFilled(p0, p1, colU32(pal.surfaceRecessed), 4.0f);
-  dl->AddRect(p0, p1, colU32(pal.dividerStrong, 0.75f), 4.0f, 0, 1.0f);
+  dl->AddRectFilled(p0, p1, colU32(pal.surfaceRecessed), 4.0f * s);
+  dl->AddRect(p0, p1, colU32(pal.dividerStrong, 0.75f), 4.0f * s, 0, 1.0f);
   dl->AddText(ImVec2(p0.x + padX, centerY - sz.y * 0.5f), colU32(pal.textPrimary), keys);
   if (gFonts.mono) ImGui::PopFont();
 }
 
-void drawAboutInfoRow(ImDrawList* dl, float rowX, float rowW, const UiPalette& pal,
+void drawAboutInfoRow(ImDrawList* dl, float rowX, float rowW, float s, const UiPalette& pal,
                       const char* label, const char* value, bool monoVal = false) {
-  const float rowH = 34.0f;
+  const float rowH = std::round(34.0f * s);
   ImVec2 pos = ImGui::GetCursorScreenPos();
   if (gFonts.regular) ImGui::PushFont(gFonts.regular, 11.0f);
   ImVec2 lsz = ImGui::CalcTextSize(label);
@@ -134,69 +136,52 @@ void drawAboutInfoRow(ImDrawList* dl, float rowX, float rowW, const UiPalette& p
 void drawSettingsModal(float winW, float winH, bool darkMode, const UiPalette& pal,
                        AppSettings& settings, SettingsUiState& uiState,
                        const SettingsUiCallbacks& cbs) {
-  if (!uiState.isOpen) return;
+  constexpr const char* kModalPopupId = "##VitroSettingsModal";
 
-  // Close cleanly on Escape key
-  if (ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
-    uiState.isOpen = false;
-    uiState.searchBuf[0] = '\0';
+  if (uiState.isOpen && !ImGui::IsPopupOpen(kModalPopupId)) {
+    ImGui::OpenPopup(kModalPopupId);
+  }
+  if (!uiState.isOpen && !ImGui::IsPopupOpen(kModalPopupId)) {
     return;
   }
 
-  // 1. Subtle dimming backdrop scrim covering entire window; click outside modal closes it
-  ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f), ImGuiCond_Always);
-  ImGui::SetNextWindowSize(ImVec2(winW, winH), ImGuiCond_Always);
-  ImVec4 scrimCol = darkMode ? ImVec4(0.03f, 0.04f, 0.06f, 0.54f)
-                             : ImVec4(0.06f, 0.08f, 0.12f, 0.30f);
-  ImGui::PushStyleColor(ImGuiCol_WindowBg, scrimCol);
-  ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
-  ImGuiWindowFlags scrimFlags = ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize |
-                                ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoScrollbar |
-                                ImGuiWindowFlags_NoScrollWithMouse | ImGuiWindowFlags_NoCollapse |
-                                ImGuiWindowFlags_NoSavedSettings |
-                                ImGuiWindowFlags_NoBringToFrontOnFocus;
-  if (ImGui::Begin("##VitroSettingsScrim", nullptr, scrimFlags)) {
-    ImGui::InvisibleButton("##scrim_click", ImVec2(winW, winH));
-    if (ImGui::IsItemClicked(ImGuiMouseButton_Left)) {
-      uiState.isOpen = false;
-      uiState.searchBuf[0] = '\0';
-    }
-  }
-  ImGui::End();
-  ImGui::PopStyleVar();
-  ImGui::PopStyleColor();
+  const float s = getUiScale();
+  const float segH = std::round(22.0f * s);
+  const float toggleW = std::round(30.0f * s);
+  const float toggleH = std::round(16.0f * s);
+  const float sliderH = std::round(18.0f * s);
 
-  if (!uiState.isOpen) return;
-
-  // 2. Centered floating Settings Modal with FIXED 1.42:1 aspect ratio (680x480)
-  //    Never shrinks/stretches between tabs; right pane scrolls smoothly when content overflows.
-  const float kTargetW = 680.0f;
-  const float kTargetH = 480.0f;
+  // Centered floating Settings Modal with FIXED 1.42:1 aspect ratio (680*s x 480*s).
+  // Uses native ImGui BeginPopupModal so the entire background UI & 3D viewport are strictly
+  // locked and dimmed; clicking outside the modal does NOT close it or pass through clicks.
+  const float kTargetW = 680.0f * s;
+  const float kTargetH = 480.0f * s;
+  const float topBarSafe = std::max(46.0f, std::round(38.0f * s) + 12.0f);
   const float maxW = std::max(440.0f, winW - 48.0f);
-  const float maxH = std::max(340.0f, winH - 72.0f);
-  float scale = std::min(1.0f, std::min(maxW / kTargetW, maxH / kTargetH));
-  const float modalW = std::round(kTargetW * scale);
-  const float modalH = std::round(kTargetH * scale);
+  const float maxH = std::max(340.0f, winH - topBarSafe - 24.0f);
+  float fit = std::min(1.0f, std::min(maxW / kTargetW, maxH / kTargetH));
+  const float modalW = std::round(kTargetW * fit);
+  const float modalH = std::round(kTargetH * fit);
   const float modalX = std::round((winW - modalW) * 0.5f);
-  const float modalY = std::round(std::max(46.0f, (winH - modalH) * 0.5f + 6.0f));
+  const float modalY = std::round(std::max(topBarSafe, (winH - modalH) * 0.5f + 6.0f));
 
-  const float railW = std::round(174.0f * scale);
+  const float railW = std::round(174.0f * s * fit);
   const float paneX = modalX + railW;
   const float paneW = modalW - railW;
-  const float headerH = 54.0f;
+  const float headerH = std::round(54.0f * s);
 
-  // Soft outer drop shadow drawn on foreground behind modal window
-  ImDrawList* bgDl = ImGui::GetForegroundDrawList();
-  (void)bgDl;
+  ImVec4 scrimCol = darkMode ? ImVec4(0.03f, 0.04f, 0.06f, 0.58f)
+                             : ImVec4(0.06f, 0.08f, 0.12f, 0.34f);
+  ImVec4 paneBg = darkMode ? ImVec4(25 / 255.0f, 28 / 255.0f, 34 / 255.0f, 1.0f) : pal.sidebarBg;
 
   ImGui::SetNextWindowPos(ImVec2(modalX, modalY), ImGuiCond_Always);
   ImGui::SetNextWindowSize(ImVec2(modalW, modalH), ImGuiCond_Always);
-
-  ImVec4 paneBg = darkMode ? ImVec4(25 / 255.0f, 28 / 255.0f, 34 / 255.0f, 1.0f) : pal.sidebarBg;
+  ImGui::PushStyleColor(ImGuiCol_ModalWindowDimBg, scrimCol);
+  ImGui::PushStyleColor(ImGuiCol_PopupBg, paneBg);
   ImGui::PushStyleColor(ImGuiCol_WindowBg, paneBg);
   ImGui::PushStyleColor(ImGuiCol_Border, pal.dividerStrong);
   ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
-  ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 9.0f);
+  ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 10.0f);
   ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 1.0f);
 
   ImGuiWindowFlags modalFlags = ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize |
@@ -204,36 +189,123 @@ void drawSettingsModal(float winW, float winH, bool darkMode, const UiPalette& p
                                 ImGuiWindowFlags_NoScrollWithMouse | ImGuiWindowFlags_NoCollapse |
                                 ImGuiWindowFlags_NoSavedSettings;
 
-  if (ImGui::Begin("##VitroSettingsModal", nullptr, modalFlags)) {
+  bool modalOpened = ImGui::BeginPopupModal(kModalPopupId, nullptr, modalFlags);
+  if (modalOpened) {
+    auto closeModal = [&]() {
+      uiState.isOpen = false;
+      uiState.searchBuf[0] = '\0';
+      ImGui::CloseCurrentPopup();
+    };
+
+    if (!uiState.isOpen) {
+      closeModal();
+      ImGui::EndPopup();
+      ImGui::PopStyleVar(3);
+      ImGui::PopStyleColor(4);
+      return;
+    }
+
+    // Keyboard close: Esc on all platforms + Cmd+W on macOS
+    ImGuiIO& io = ImGui::GetIO();
+    bool wantCloseKey = ImGui::IsKeyPressed(ImGuiKey_Escape, false);
+#if defined(__APPLE__)
+    if (!io.WantTextInput && io.KeySuper && ImGui::IsKeyPressed(ImGuiKey_W, false)) {
+      wantCloseKey = true;
+    }
+#endif
+    if (wantCloseKey) {
+      closeModal();
+      ImGui::EndPopup();
+      ImGui::PopStyleVar(3);
+      ImGui::PopStyleColor(4);
+      return;
+    }
+
     ImDrawList* dl = ImGui::GetWindowDrawList();
 
     // Left rail solid fill (rounded on left corners only)
     dl->AddRectFilled(ImVec2(modalX + 1.0f, modalY + 1.0f),
-                      ImVec2(paneX, modalY + modalH - 1.0f), colU32(pal.topBarBg), 8.0f,
+                      ImVec2(paneX, modalY + modalH - 1.0f), colU32(pal.topBarBg), 9.0f,
                       ImDrawFlags_RoundCornersLeft);
     // Crisp 1px vertical separator between left rail and right detail pane
     dl->AddLine(ImVec2(paneX + 0.5f, modalY), ImVec2(paneX + 0.5f, modalY + modalH),
                 colU32(pal.divider), 1.0f);
 
     // ==================== LEFT NAVIGATION RAIL ====================
-    const float railPad = 12.0f;
+    const float railPad = std::round(12.0f * s);
+    float railTopY = modalY + std::round(14.0f * s);
+
+#if defined(__APPLE__)
+    // macOS HIG native top-left window controls: active red Close traffic light (hover 'x')
+    // + 2 subtle inactive utility dots (Settings modal does not minimize/fullscreen)
+    {
+      const float dotDia = std::round(11.5f * s);
+      const float dotR = dotDia * 0.5f;
+      const float dotGap = std::round(7.5f * s);
+      const float dotsX0 = modalX + railPad + dotR;
+      const float dotsCY = modalY + std::round(15.0f * s);
+
+      // Hit area covering the red close dot
+      ImGui::SetCursorScreenPos(ImVec2(dotsX0 - dotR - 2.0f, dotsCY - dotR - 2.0f));
+      bool closeClicked =
+          ImGui::InvisibleButton("##mac_settings_close", ImVec2(dotDia + 4.0f, dotDia + 4.0f));
+      bool closeHov = ImGui::IsItemHovered();
+      bool closeHeld = ImGui::IsItemActive();
+      if (closeHov) ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+
+      // Subtle hover group check so all 3 traffic light dots feel authentic
+      ImU32 redFill = closeHeld ? IM_COL32(204, 72, 65, 255) : IM_COL32(255, 95, 87, 255);
+      ImU32 redBorder = IM_COL32(218, 66, 60, 210);
+      dl->AddCircleFilled(ImVec2(dotsX0, dotsCY), dotR, redFill, 20);
+      dl->AddCircle(ImVec2(dotsX0, dotsCY), dotR, redBorder, 20, 0.8f);
+      if (closeHov || closeHeld) {
+        float cr = dotR * 0.44f;
+        ImU32 xCol = IM_COL32(78, 12, 10, 220);
+        dl->AddLine(ImVec2(dotsX0 - cr, dotsCY - cr), ImVec2(dotsX0 + cr, dotsCY + cr), xCol,
+                    1.3f);
+        dl->AddLine(ImVec2(dotsX0 + cr, dotsCY - cr), ImVec2(dotsX0 - cr, dotsCY + cr), xCol,
+                    1.3f);
+      }
+
+      // Inactive minimize & zoom dots (authentic macOS modal preferences window style)
+      ImU32 inactiveFill = darkMode ? IM_COL32(62, 66, 76, 210) : IM_COL32(214, 218, 226, 230);
+      ImU32 inactiveBorder = darkMode ? IM_COL32(84, 90, 102, 140) : IM_COL32(188, 194, 204, 180);
+      for (int k = 1; k <= 2; ++k) {
+        float cx = dotsX0 + k * (dotDia + dotGap);
+        dl->AddCircleFilled(ImVec2(cx, dotsCY), dotR, inactiveFill, 20);
+        dl->AddCircle(ImVec2(cx, dotsCY), dotR, inactiveBorder, 20, 0.7f);
+      }
+
+      showDelayedTooltip(tr(StrId::SettingsCloseTip), "Esc", pal);
+      if (closeClicked) {
+        closeModal();
+        ImGui::EndPopup();
+        ImGui::PopStyleVar(3);
+        ImGui::PopStyleColor(4);
+        return;
+      }
+      railTopY = modalY + std::round(32.0f * s);
+    }
+#endif
+
     const float searchW = railW - railPad * 2.0f;
-    const float searchH = 25.0f;
-    ImVec2 searchP0(modalX + railPad, modalY + 14.0f);
+    const float searchH = std::round(25.0f * s);
+    ImVec2 searchP0(modalX + railPad, railTopY);
     ImVec2 searchP1(searchP0.x + searchW, searchP0.y + searchH);
 
     // Recessed search box background
     dl->AddRectFilled(searchP0, searchP1, colU32(pal.surfaceRecessed), 5.0f);
-    drawVectorIcon(dl, IconKind::Search, ImVec2(searchP0.x + 12.0f, searchP0.y + searchH * 0.5f),
-                   10.5f, colU32(pal.iconMuted));
+    drawVectorIcon(dl, IconKind::Search,
+                   ImVec2(searchP0.x + 12.0f * s, searchP0.y + searchH * 0.5f), 10.5f * s,
+                   colU32(pal.iconMuted));
 
-    ImGui::SetCursorScreenPos(ImVec2(searchP0.x + 22.0f, searchP0.y + 2.0f));
-    ImGui::PushItemWidth(searchW - 26.0f);
+    ImGui::SetCursorScreenPos(ImVec2(searchP0.x + 22.0f * s, searchP0.y + 2.0f * s));
+    ImGui::PushItemWidth(searchW - 26.0f * s);
     if (gFonts.regular) ImGui::PushFont(gFonts.regular, 11.0f);
     ImGui::PushStyleColor(ImGuiCol_FrameBg, ImVec4(0, 0, 0, 0));
     ImGui::PushStyleColor(ImGuiCol_FrameBgHovered, ImVec4(0, 0, 0, 0));
     ImGui::PushStyleColor(ImGuiCol_FrameBgActive, ImVec4(0, 0, 0, 0));
-    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(2.0f, 3.5f));
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(2.0f, 3.0f * s));
     if (uiState.focusSearchNextFrame) {
       ImGui::SetKeyboardFocusHere();
       uiState.focusSearchNextFrame = false;
@@ -245,17 +317,17 @@ void drawSettingsModal(float winW, float winH, bool darkMode, const UiPalette& p
     if (gFonts.regular) ImGui::PopFont();
     ImGui::PopItemWidth();
 
-    // 5 pure-text category rows (ZERO icons in front, compact 25px height, 11.5px font)
+    // 5 pure-text category rows (ZERO icons in front, compact height)
     const StrId catIds[5] = {StrId::CatGeneral, StrId::CatViewport, StrId::CatDefaults,
                              StrId::CatShortcuts, StrId::CatAbout};
     const bool isSearching = (uiState.searchBuf[0] != '\0');
-    float navY = searchP1.y + 12.0f;
-    const float navRowH = 26.0f;
+    float navY = searchP1.y + std::round(12.0f * s);
+    const float navRowH = std::round(26.0f * s);
 
     if (gFonts.regular) ImGui::PushFont(gFonts.regular, 11.5f);
     for (int i = 0; i < 5; ++i) {
-      ImVec2 p0(modalX + 8.0f, navY);
-      ImVec2 p1(paneX - 8.0f, navY + navRowH);
+      ImVec2 p0(modalX + 8.0f * s, navY);
+      ImVec2 p1(paneX - 8.0f * s, navY + navRowH);
       ImGui::SetCursorScreenPos(p0);
       ImGui::PushID(i);
       bool clicked = ImGui::InvisibleButton("##nav_cat", ImVec2(p1.x - p0.x, navRowH));
@@ -268,7 +340,7 @@ void drawSettingsModal(float winW, float winH, bool darkMode, const UiPalette& p
       bool selected = (!isSearching && uiState.activeCategory == i);
       if (selected) {
         dl->AddRectFilled(p0, p1, colU32(pal.rowSelectedBg), 5.0f);
-        dl->AddRectFilled(ImVec2(p0.x, p0.y + 4.0f), ImVec2(p0.x + 2.0f, p1.y - 4.0f),
+        dl->AddRectFilled(ImVec2(p0.x, p0.y + 4.0f * s), ImVec2(p0.x + 2.0f, p1.y - 4.0f * s),
                           colU32(pal.accent), 1.0f);
       } else if (hovered) {
         dl->AddRectFilled(p0, p1, colU32(pal.rowHoverBg), 5.0f);
@@ -277,9 +349,9 @@ void drawSettingsModal(float winW, float winH, bool darkMode, const UiPalette& p
       const char* lbl = tr(catIds[i]);
       ImVec2 lsz = ImGui::CalcTextSize(lbl);
       ImVec4 txtCol = selected ? pal.textPrimary : (hovered ? pal.textPrimary : pal.textSecondary);
-      dl->AddText(ImVec2(p0.x + 12.0f, p0.y + (navRowH - lsz.y) * 0.5f), colU32(txtCol), lbl);
+      dl->AddText(ImVec2(p0.x + 12.0f * s, p0.y + (navRowH - lsz.y) * 0.5f), colU32(txtCol), lbl);
       ImGui::PopID();
-      navY += navRowH + 2.0f;
+      navY += navRowH + 2.0f * s;
     }
     if (gFonts.regular) ImGui::PopFont();
 
@@ -291,12 +363,12 @@ void drawSettingsModal(float winW, float winH, bool darkMode, const UiPalette& p
     const char* footerHint = tr(StrId::SettingsFooterWin);
 #endif
     ImVec2 fsz = ImGui::CalcTextSize(footerHint);
-    dl->AddText(ImVec2(modalX + railPad, modalY + modalH - fsz.y - 11.0f), colU32(pal.textMuted, 0.85f),
-                footerHint);
+    dl->AddText(ImVec2(modalX + railPad, modalY + modalH - fsz.y - 11.0f * s),
+                colU32(pal.textMuted, 0.85f), footerHint);
     if (gFonts.regular) ImGui::PopFont();
 
     // ==================== RIGHT DETAIL PANE HEADER ====================
-    const float padX = 22.0f;
+    const float padX = std::round(22.0f * s);
     const StrId subIds[5] = {StrId::SubGeneral, StrId::SubViewport, StrId::SubDefaults,
                              StrId::SubShortcuts, StrId::SubAbout};
     const char* hdrTitle =
@@ -306,29 +378,36 @@ void drawSettingsModal(float winW, float winH, bool darkMode, const UiPalette& p
 
     if (gFonts.regular) ImGui::PushFont(gFonts.regular, 13.5f);
     ImVec2 htsz = ImGui::CalcTextSize(hdrTitle);
-    dl->AddText(ImVec2(paneX + padX, modalY + 13.0f), colU32(pal.textPrimary), hdrTitle);
+    dl->AddText(ImVec2(paneX + padX, modalY + 12.0f * s), colU32(pal.textPrimary), hdrTitle);
     if (gFonts.regular) ImGui::PopFont();
 
     if (gFonts.regular) ImGui::PushFont(gFonts.regular, 10.0f);
-    dl->AddText(ImVec2(paneX + padX, modalY + 13.0f + htsz.y + 3.0f), colU32(pal.textMuted),
-                hdrSub);
+    dl->AddText(ImVec2(paneX + padX, modalY + 12.0f * s + htsz.y + 3.0f * s),
+                colU32(pal.textMuted), hdrSub);
     if (gFonts.regular) ImGui::PopFont();
 
-    // Header right actions: ONLY compact Reset button + clean Close X button (NO settings.json!)
-    const float closeXPos = modalX + modalW - 34.0f;
-    const float headerBtnY = modalY + 15.0f;
+    // Header right actions:
+    // - macOS: top-left traffic light closes modal, so top-right has ONLY Reset
+    // - Windows/Linux: top-right has Reset + native right-aligned X close button (danger hover)
+    const float closeSz = std::round(22.0f * s);
+    const float headerBtnY = modalY + (headerH - closeSz) * 0.5f;
+    float resetRightEdge = modalX + modalW - padX;
+
+#if !defined(__APPLE__)
+    const float closeXPos = modalX + modalW - closeSz - 12.0f * s;
     ImGui::SetCursorScreenPos(ImVec2(closeXPos, headerBtnY));
-    if (iconButton("##settings_close", IconKind::CloseX, 22, 22, 10.0f, pal, false, false,
-                   tr(StrId::SettingsCloseTip), "Esc")) {
-      uiState.isOpen = false;
-      uiState.searchBuf[0] = '\0';
+    if (iconButton("##settings_close", IconKind::CloseX, closeSz, closeSz, 10.0f * s, pal, false,
+                   true, tr(StrId::SettingsCloseTip), "Esc")) {
+      closeModal();
     }
+    resetRightEdge = closeXPos - 8.0f * s;
+#endif
 
     if (gFonts.regular) ImGui::PushFont(gFonts.regular, 10.5f);
     const char* resetLbl = tr(StrId::SettingsReset);
     ImVec2 rsz = ImGui::CalcTextSize(resetLbl);
-    float resetW = std::max(50.0f, rsz.x + 16.0f);
-    float resetX = closeXPos - resetW - 8.0f;
+    float resetW = std::max(48.0f * s, rsz.x + 16.0f * s);
+    float resetX = resetRightEdge - resetW;
     ImGui::SetCursorScreenPos(ImVec2(resetX, headerBtnY));
     ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0, 0, 0, 0));
     ImGui::PushStyleColor(ImGuiCol_ButtonHovered, pal.surfaceHover);
@@ -337,12 +416,12 @@ void drawSettingsModal(float winW, float winH, bool darkMode, const UiPalette& p
     ImGui::PushStyleColor(ImGuiCol_Text, pal.textSecondary);
     ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1.0f);
     ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 4.0f);
-    if (ImGui::Button("##settings_reset_btn", ImVec2(resetW, 22.0f))) {
+    if (ImGui::Button("##settings_reset_btn", ImVec2(resetW, closeSz))) {
       if (cbs.onResetAll) cbs.onResetAll();
     }
     if (ImGui::IsItemHovered()) ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
     ImVec2 rmin = ImGui::GetItemRectMin();
-    dl->AddText(ImVec2(rmin.x + (resetW - rsz.x) * 0.5f, rmin.y + (22.0f - rsz.y) * 0.5f),
+    dl->AddText(ImVec2(rmin.x + (resetW - rsz.x) * 0.5f, rmin.y + (closeSz - rsz.y) * 0.5f),
                 colU32(ImGui::IsItemHovered() ? pal.textPrimary : pal.textSecondary), resetLbl);
     ImGui::PopStyleVar(2);
     ImGui::PopStyleColor(5);
@@ -359,9 +438,9 @@ void drawSettingsModal(float winW, float winH, bool darkMode, const UiPalette& p
     if (ImGui::BeginChild("##SettingsScroll", ImVec2(paneW - 2.0f, scrollH), false)) {
       ImDrawList* cdl = ImGui::GetWindowDrawList();
       const float availW = ImGui::GetContentRegionAvail().x;
-      ImGui::SetCursorPos(ImVec2(padX, 4.0f));
+      ImGui::SetCursorPos(ImVec2(padX, 4.0f * s));
       const float rowX = ImGui::GetCursorScreenPos().x;
-      const float rowW = std::max(260.0f, availW - padX * 2.0f - 4.0f);
+      const float rowW = std::max(240.0f, availW - padX * 2.0f - 4.0f * s);
 
       std::string qLower = toLowerUtf8(uiState.searchBuf);
       int matchCount = 0;
@@ -373,24 +452,27 @@ void drawSettingsModal(float winW, float winH, bool darkMode, const UiPalette& p
                                          "language zh english chinese 语言 中文 英文");
         bool mTheme = matchesSettingQuery(qLower, StrId::SetThemeTitle, StrId::SetThemeDesc,
                                           "theme dark light system 主题 深色 浅色");
+        bool mScale = matchesSettingQuery(qLower, StrId::SetUiScaleTitle, StrId::SetUiScaleDesc,
+                                          "font size scale zoom ui 字体 大小 缩放 比例");
         bool mCam = matchesSettingQuery(qLower, StrId::SetAutoResetCamTitle,
                                         StrId::SetAutoResetCamDesc, "camera reset auto 相机 视角");
         bool mSide = matchesSettingQuery(qLower, StrId::SetDefaultSidebarTitle,
                                          StrId::SetDefaultSidebarDesc, "sidebar layers 侧栏 图层");
-        if (isSearching && (mLang || mTheme || mCam || mSide)) {
-          drawSearchCategoryBanner(cdl, rowX, rowW, pal, StrId::CatGeneral);
+        if (isSearching && (mLang || mTheme || mScale || mCam || mSide)) {
+          drawSearchCategoryBanner(cdl, rowX, rowW, s, pal, StrId::CatGeneral);
         }
 
         if (mLang) {
           matchCount++;
-          drawSettingRow(cdl, rowX, rowW, pal, StrId::SetLanguageTitle, StrId::SetLanguageDesc,
-                         184.0f, [&](float cx, float y, float rh) {
-                           ImGui::SetCursorScreenPos(ImVec2(cx, y + (rh - 22.0f) * 0.5f));
+          const float w = std::round(184.0f * s);
+          drawSettingRow(cdl, rowX, rowW, s, pal, StrId::SetLanguageTitle, StrId::SetLanguageDesc,
+                         w, [&](float cx, float y, float rh) {
+                           ImGui::SetCursorScreenPos(ImVec2(cx, y + (rh - segH) * 0.5f));
                            if (gFonts.regular) ImGui::PushFont(gFonts.regular, 10.5f);
                            int idx = static_cast<int>(settings.language);
                            const char* opts[3] = {tr(StrId::OptFollowSystem), tr(StrId::OptZhCN),
                                                   tr(StrId::OptEnglish)};
-                           if (segmentedControl("##set_lang", &idx, opts, 3, 184.0f, 22.0f, pal,
+                           if (segmentedControl("##set_lang", &idx, opts, 3, w, segH, pal,
                                                 darkMode)) {
                              settings.language = static_cast<LanguagePref>(idx);
                              if (cbs.onLanguageChanged) cbs.onLanguageChanged();
@@ -401,14 +483,15 @@ void drawSettingsModal(float winW, float winH, bool darkMode, const UiPalette& p
 
         if (mTheme) {
           matchCount++;
-          drawSettingRow(cdl, rowX, rowW, pal, StrId::SetThemeTitle, StrId::SetThemeDesc, 166.0f,
+          const float w = std::round(166.0f * s);
+          drawSettingRow(cdl, rowX, rowW, s, pal, StrId::SetThemeTitle, StrId::SetThemeDesc, w,
                          [&](float cx, float y, float rh) {
-                           ImGui::SetCursorScreenPos(ImVec2(cx, y + (rh - 22.0f) * 0.5f));
+                           ImGui::SetCursorScreenPos(ImVec2(cx, y + (rh - segH) * 0.5f));
                            if (gFonts.regular) ImGui::PushFont(gFonts.regular, 10.5f);
                            int idx = static_cast<int>(settings.theme);
                            const char* opts[3] = {tr(StrId::OptFollowSystem), tr(StrId::OptDark),
                                                   tr(StrId::OptLight)};
-                           if (segmentedControl("##set_theme", &idx, opts, 3, 166.0f, 22.0f, pal,
+                           if (segmentedControl("##set_theme", &idx, opts, 3, w, segH, pal,
                                                 darkMode)) {
                              settings.theme = static_cast<ThemePref>(idx);
                              if (cbs.onThemeChanged) cbs.onThemeChanged();
@@ -417,11 +500,26 @@ void drawSettingsModal(float winW, float winH, bool darkMode, const UiPalette& p
                          });
         }
 
+        if (mScale) {
+          matchCount++;
+          const float w = std::round(118.0f * s);
+          drawSettingRow(cdl, rowX, rowW, s, pal, StrId::SetUiScaleTitle, StrId::SetUiScaleDesc, w,
+                         [&](float cx, float y, float rh) {
+                           ImGui::SetCursorScreenPos(ImVec2(cx, y + (rh - segH) * 0.5f));
+                           if (scaleStepperControl("##set_uiscale", &settings.uiScale, 0.85f, 1.30f,
+                                                   0.05f, w, segH, pal, darkMode,
+                                                   tr(StrId::UiScaleStepperTip))) {
+                             if (cbs.onUiScaleChanged) cbs.onUiScaleChanged();
+                           }
+                         });
+        }
+
         if (mCam) {
           matchCount++;
-          drawSettingRow(cdl, rowX, rowW, pal, StrId::SetAutoResetCamTitle,
-                         StrId::SetAutoResetCamDesc, 34.0f, [&](float cx, float y, float rh) {
-                           ImGui::SetCursorScreenPos(ImVec2(cx + 2.0f, y + (rh - 16.0f) * 0.5f));
+          drawSettingRow(cdl, rowX, rowW, s, pal, StrId::SetAutoResetCamTitle,
+                         StrId::SetAutoResetCamDesc, toggleW + 4.0f,
+                         [&](float cx, float y, float rh) {
+                           ImGui::SetCursorScreenPos(ImVec2(cx + 2.0f, y + (rh - toggleH) * 0.5f));
                            if (macToggleSwitch("##set_autoreset", &settings.autoResetCameraOnLoad,
                                                pal)) {
                              if (cbs.onDefaultsChanged) cbs.onDefaultsChanged();
@@ -432,10 +530,10 @@ void drawSettingsModal(float winW, float winH, bool darkMode, const UiPalette& p
         if (mSide) {
           matchCount++;
           drawSettingRow(
-              cdl, rowX, rowW, pal, StrId::SetDefaultSidebarTitle, StrId::SetDefaultSidebarDesc,
-              34.0f,
+              cdl, rowX, rowW, s, pal, StrId::SetDefaultSidebarTitle, StrId::SetDefaultSidebarDesc,
+              toggleW + 4.0f,
               [&](float cx, float y, float rh) {
-                ImGui::SetCursorScreenPos(ImVec2(cx + 2.0f, y + (rh - 16.0f) * 0.5f));
+                ImGui::SetCursorScreenPos(ImVec2(cx + 2.0f, y + (rh - toggleH) * 0.5f));
                 if (macToggleSwitch("##set_defsidebar", &settings.defaultSidebarOpen, pal)) {
                   if (cbs.onDefaultsChanged) cbs.onDefaultsChanged();
                 }
@@ -453,7 +551,8 @@ void drawSettingsModal(float winW, float winH, bool darkMode, const UiPalette& p
                      matchesSettingQuery(qLower, StrId::SetPeelLayersTitle,
                                          StrId::SetPeelLayersDesc, "peel layers passes 层数");
         bool mGp = matchesSettingQuery(qLower, StrId::SetGroundPlaneTitle,
-                                       StrId::SetGroundPlaneDesc, "ground plane grid shadow 地面 网格 阴影");
+                                       StrId::SetGroundPlaneDesc,
+                                       "ground plane grid shadow 地面 网格 阴影");
         bool mNav = matchesSettingQuery(qLower, StrId::SetNavStyleTitle, StrId::SetNavStyleDesc,
                                         "camera orbit turntable free planar 相机 转盘 自由");
         bool mUp = matchesSettingQuery(qLower, StrId::SetUpAxisTitle, StrId::SetUpAxisDesc,
@@ -463,19 +562,20 @@ void drawSettingsModal(float winW, float winH, bool darkMode, const UiPalette& p
         bool mHud = matchesSettingQuery(qLower, StrId::SetShowHudTitle, StrId::SetShowHudDesc,
                                         "hud triad fps overlay 坐标轴 状态栏");
         if (isSearching && (mOit || mPeel || mGp || mNav || mUp || mSsaa || mHud)) {
-          drawSearchCategoryBanner(cdl, rowX, rowW, pal, StrId::CatViewport);
+          drawSearchCategoryBanner(cdl, rowX, rowW, s, pal, StrId::CatViewport);
         }
 
         if (mOit) {
           matchCount++;
-          drawSettingRow(cdl, rowX, rowW, pal, StrId::SetOitModeTitle, StrId::SetOitModeDesc,
-                         172.0f, [&](float cx, float y, float rh) {
-                           ImGui::SetCursorScreenPos(ImVec2(cx, y + (rh - 22.0f) * 0.5f));
+          const float w = std::round(172.0f * s);
+          drawSettingRow(cdl, rowX, rowW, s, pal, StrId::SetOitModeTitle, StrId::SetOitModeDesc, w,
+                         [&](float cx, float y, float rh) {
+                           ImGui::SetCursorScreenPos(ImVec2(cx, y + (rh - segH) * 0.5f));
                            if (gFonts.regular) ImGui::PushFont(gFonts.regular, 10.5f);
                            const char* opts[3] = {tr(StrId::OptDepthPeel), tr(StrId::OptFast),
                                                   tr(StrId::OptOff)};
-                           if (segmentedControl("##set_oit", &settings.oitMode, opts, 3, 172.0f,
-                                                22.0f, pal, darkMode)) {
+                           if (segmentedControl("##set_oit", &settings.oitMode, opts, 3, w, segH,
+                                                pal, darkMode)) {
                              if (cbs.onRenderSettingsChanged) cbs.onRenderSettingsChanged();
                            }
                            if (gFonts.regular) ImGui::PopFont();
@@ -484,11 +584,12 @@ void drawSettingsModal(float winW, float winH, bool darkMode, const UiPalette& p
 
         if (mPeel) {
           matchCount++;
-          drawSettingRow(cdl, rowX, rowW, pal, StrId::SetPeelLayersTitle,
-                         StrId::SetPeelLayersDesc, 168.0f, [&](float cx, float y, float rh) {
+          const float w = std::round(168.0f * s);
+          drawSettingRow(cdl, rowX, rowW, s, pal, StrId::SetPeelLayersTitle,
+                         StrId::SetPeelLayersDesc, w, [&](float cx, float y, float rh) {
                            float valF = static_cast<float>(settings.depthPeelLayers);
-                           ImGui::SetCursorScreenPos(ImVec2(cx, y + (rh - 18.0f) * 0.5f));
-                           if (thinSlider("##set_peel", &valF, 2.0f, 24.0f, 134.0f, pal)) {
+                           ImGui::SetCursorScreenPos(ImVec2(cx, y + (rh - sliderH) * 0.5f));
+                           if (thinSlider("##set_peel", &valF, 2.0f, 24.0f, w - 34.0f * s, pal)) {
                              int next = static_cast<int>(std::round(valF));
                              if (next != settings.depthPeelLayers) {
                                settings.depthPeelLayers = next;
@@ -499,7 +600,7 @@ void drawSettingsModal(float winW, float winH, bool darkMode, const UiPalette& p
                            std::snprintf(buf, sizeof(buf), "%d", settings.depthPeelLayers);
                            if (gFonts.mono) ImGui::PushFont(gFonts.mono, 10.5f);
                            ImVec2 sz = ImGui::CalcTextSize(buf);
-                           cdl->AddText(ImVec2(cx + 168.0f - sz.x, y + (rh - sz.y) * 0.5f),
+                           cdl->AddText(ImVec2(cx + w - sz.x, y + (rh - sz.y) * 0.5f),
                                         colU32(pal.textPrimary), buf);
                            if (gFonts.mono) ImGui::PopFont();
                          });
@@ -507,14 +608,15 @@ void drawSettingsModal(float winW, float winH, bool darkMode, const UiPalette& p
 
         if (mGp) {
           matchCount++;
-          drawSettingRow(cdl, rowX, rowW, pal, StrId::SetGroundPlaneTitle,
-                         StrId::SetGroundPlaneDesc, 164.0f, [&](float cx, float y, float rh) {
-                           ImGui::SetCursorScreenPos(ImVec2(cx, y + (rh - 22.0f) * 0.5f));
+          const float w = std::round(164.0f * s);
+          drawSettingRow(cdl, rowX, rowW, s, pal, StrId::SetGroundPlaneTitle,
+                         StrId::SetGroundPlaneDesc, w, [&](float cx, float y, float rh) {
+                           ImGui::SetCursorScreenPos(ImVec2(cx, y + (rh - segH) * 0.5f));
                            if (gFonts.regular) ImGui::PushFont(gFonts.regular, 10.5f);
                            const char* opts[3] = {tr(StrId::OptNone), tr(StrId::OptGrid),
                                                   tr(StrId::OptShadow)};
-                           if (segmentedControl("##set_gp", &settings.groundPlaneMode, opts, 3,
-                                                164.0f, 22.0f, pal, darkMode)) {
+                           if (segmentedControl("##set_gp", &settings.groundPlaneMode, opts, 3, w,
+                                                segH, pal, darkMode)) {
                              if (cbs.onRenderSettingsChanged) cbs.onRenderSettingsChanged();
                            }
                            if (gFonts.regular) ImGui::PopFont();
@@ -523,14 +625,15 @@ void drawSettingsModal(float winW, float winH, bool darkMode, const UiPalette& p
 
         if (mNav) {
           matchCount++;
-          drawSettingRow(cdl, rowX, rowW, pal, StrId::SetNavStyleTitle, StrId::SetNavStyleDesc,
-                         168.0f, [&](float cx, float y, float rh) {
-                           ImGui::SetCursorScreenPos(ImVec2(cx, y + (rh - 22.0f) * 0.5f));
+          const float w = std::round(168.0f * s);
+          drawSettingRow(cdl, rowX, rowW, s, pal, StrId::SetNavStyleTitle, StrId::SetNavStyleDesc,
+                         w, [&](float cx, float y, float rh) {
+                           ImGui::SetCursorScreenPos(ImVec2(cx, y + (rh - segH) * 0.5f));
                            if (gFonts.regular) ImGui::PushFont(gFonts.regular, 10.5f);
                            const char* opts[3] = {tr(StrId::OptTurntable), tr(StrId::OptFree),
                                                   tr(StrId::OptPlanar)};
-                           if (segmentedControl("##set_nav", &settings.navStyle, opts, 3, 168.0f,
-                                                22.0f, pal, darkMode)) {
+                           if (segmentedControl("##set_nav", &settings.navStyle, opts, 3, w, segH,
+                                                pal, darkMode)) {
                              if (cbs.onRenderSettingsChanged) cbs.onRenderSettingsChanged();
                            }
                            if (gFonts.regular) ImGui::PopFont();
@@ -539,13 +642,14 @@ void drawSettingsModal(float winW, float winH, bool darkMode, const UiPalette& p
 
         if (mUp) {
           matchCount++;
-          drawSettingRow(cdl, rowX, rowW, pal, StrId::SetUpAxisTitle, StrId::SetUpAxisDesc, 148.0f,
+          const float w = std::round(148.0f * s);
+          drawSettingRow(cdl, rowX, rowW, s, pal, StrId::SetUpAxisTitle, StrId::SetUpAxisDesc, w,
                          [&](float cx, float y, float rh) {
-                           ImGui::SetCursorScreenPos(ImVec2(cx, y + (rh - 22.0f) * 0.5f));
+                           ImGui::SetCursorScreenPos(ImVec2(cx, y + (rh - segH) * 0.5f));
                            if (gFonts.mono) ImGui::PushFont(gFonts.mono, 10.5f);
                            const char* opts[4] = {"+Y", "+Z", "-Y", "-Z"};
-                           if (segmentedControl("##set_up", &settings.upAxis, opts, 4, 148.0f,
-                                                22.0f, pal, darkMode)) {
+                           if (segmentedControl("##set_up", &settings.upAxis, opts, 4, w, segH, pal,
+                                                darkMode)) {
                              if (cbs.onRenderSettingsChanged) cbs.onRenderSettingsChanged();
                            }
                            if (gFonts.mono) ImGui::PopFont();
@@ -554,13 +658,14 @@ void drawSettingsModal(float winW, float winH, bool darkMode, const UiPalette& p
 
         if (mSsaa) {
           matchCount++;
-          drawSettingRow(cdl, rowX, rowW, pal, StrId::SetSsaaTitle, StrId::SetSsaaDesc, 88.0f,
+          const float w = std::round(88.0f * s);
+          drawSettingRow(cdl, rowX, rowW, s, pal, StrId::SetSsaaTitle, StrId::SetSsaaDesc, w,
                          [&](float cx, float y, float rh) {
-                           ImGui::SetCursorScreenPos(ImVec2(cx, y + (rh - 22.0f) * 0.5f));
+                           ImGui::SetCursorScreenPos(ImVec2(cx, y + (rh - segH) * 0.5f));
                            if (gFonts.mono) ImGui::PushFont(gFonts.mono, 10.5f);
                            int idx = (settings.ssaaFactor >= 2) ? 1 : 0;
                            const char* opts[2] = {"1x", "2x"};
-                           if (segmentedControl("##set_ssaa", &idx, opts, 2, 88.0f, 22.0f, pal,
+                           if (segmentedControl("##set_ssaa", &idx, opts, 2, w, segH, pal,
                                                 darkMode)) {
                              settings.ssaaFactor = (idx == 1) ? 2 : 1;
                              if (cbs.onRenderSettingsChanged) cbs.onRenderSettingsChanged();
@@ -572,9 +677,10 @@ void drawSettingsModal(float winW, float winH, bool darkMode, const UiPalette& p
         if (mHud) {
           matchCount++;
           drawSettingRow(
-              cdl, rowX, rowW, pal, StrId::SetShowHudTitle, StrId::SetShowHudDesc, 34.0f,
+              cdl, rowX, rowW, s, pal, StrId::SetShowHudTitle, StrId::SetShowHudDesc,
+              toggleW + 4.0f,
               [&](float cx, float y, float rh) {
-                ImGui::SetCursorScreenPos(ImVec2(cx + 2.0f, y + (rh - 16.0f) * 0.5f));
+                ImGui::SetCursorScreenPos(ImVec2(cx + 2.0f, y + (rh - toggleH) * 0.5f));
                 if (macToggleSwitch("##set_hud", &settings.showViewportHud, pal)) {
                   if (cbs.onRenderSettingsChanged) cbs.onRenderSettingsChanged();
                 }
@@ -601,18 +707,19 @@ void drawSettingsModal(float winW, float winH, bool darkMode, const UiPalette& p
         bool mSc = matchesSettingQuery(qLower, StrId::SetScreenshotUiTitle,
                                        StrId::SetScreenshotUiDesc, "screenshot png ui 截图");
         if (isSearching && (mSh || mBf || mOp || mCr || mPr || mBs || mSc)) {
-          drawSearchCategoryBanner(cdl, rowX, rowW, pal, StrId::CatDefaults);
+          drawSearchCategoryBanner(cdl, rowX, rowW, s, pal, StrId::CatDefaults);
         }
 
         if (mSh) {
           matchCount++;
-          drawSettingRow(cdl, rowX, rowW, pal, StrId::SetDefShadingTitle, StrId::SetDefShadingDesc,
-                         124.0f, [&](float cx, float y, float rh) {
-                           ImGui::SetCursorScreenPos(ImVec2(cx, y + (rh - 22.0f) * 0.5f));
+          const float w = std::round(124.0f * s);
+          drawSettingRow(cdl, rowX, rowW, s, pal, StrId::SetDefShadingTitle,
+                         StrId::SetDefShadingDesc, w, [&](float cx, float y, float rh) {
+                           ImGui::SetCursorScreenPos(ImVec2(cx, y + (rh - segH) * 0.5f));
                            if (gFonts.regular) ImGui::PushFont(gFonts.regular, 10.5f);
                            const char* opts[2] = {tr(StrId::PropSmooth), tr(StrId::PropFlat)};
-                           if (segmentedControl("##set_defsh", &settings.defaultShading, opts, 2,
-                                                124.0f, 22.0f, pal, darkMode)) {
+                           if (segmentedControl("##set_defsh", &settings.defaultShading, opts, 2, w,
+                                                segH, pal, darkMode)) {
                              if (cbs.onDefaultsChanged) cbs.onDefaultsChanged();
                            }
                            if (gFonts.regular) ImGui::PopFont();
@@ -621,14 +728,15 @@ void drawSettingsModal(float winW, float winH, bool darkMode, const UiPalette& p
 
         if (mBf) {
           matchCount++;
-          drawSettingRow(cdl, rowX, rowW, pal, StrId::SetDefBackFaceTitle,
-                         StrId::SetDefBackFaceDesc, 152.0f, [&](float cx, float y, float rh) {
-                           ImGui::SetCursorScreenPos(ImVec2(cx, y + (rh - 22.0f) * 0.5f));
+          const float w = std::round(152.0f * s);
+          drawSettingRow(cdl, rowX, rowW, s, pal, StrId::SetDefBackFaceTitle,
+                         StrId::SetDefBackFaceDesc, w, [&](float cx, float y, float rh) {
+                           ImGui::SetCursorScreenPos(ImVec2(cx, y + (rh - segH) * 0.5f));
                            if (gFonts.regular) ImGui::PushFont(gFonts.regular, 10.5f);
                            const char* opts[3] = {tr(StrId::PropSame), tr(StrId::PropDiff),
                                                   tr(StrId::PropCull)};
                            if (segmentedControl("##set_defbf", &settings.defaultBackFace, opts, 3,
-                                                152.0f, 22.0f, pal, darkMode)) {
+                                                w, segH, pal, darkMode)) {
                              if (cbs.onDefaultsChanged) cbs.onDefaultsChanged();
                            }
                            if (gFonts.regular) ImGui::PopFont();
@@ -637,19 +745,21 @@ void drawSettingsModal(float winW, float winH, bool darkMode, const UiPalette& p
 
         if (mOp) {
           matchCount++;
-          drawSettingRow(cdl, rowX, rowW, pal, StrId::SetDefOpacityTitle, StrId::SetDefOpacityDesc,
-                         168.0f, [&](float cx, float y, float rh) {
-                           ImGui::SetCursorScreenPos(ImVec2(cx, y + (rh - 18.0f) * 0.5f));
+          const float w = std::round(168.0f * s);
+          drawSettingRow(cdl, rowX, rowW, s, pal, StrId::SetDefOpacityTitle,
+                         StrId::SetDefOpacityDesc, w, [&](float cx, float y, float rh) {
+                           ImGui::SetCursorScreenPos(ImVec2(cx, y + (rh - sliderH) * 0.5f));
                            if (thinSlider("##set_defop", &settings.defaultOpacity, 0.1f, 1.0f,
-                                          128.0f, pal)) {
+                                          w - 40.0f * s, pal)) {
                              if (cbs.onDefaultsChanged) cbs.onDefaultsChanged();
                            }
                            char buf[16];
-                           std::snprintf(buf, sizeof(buf), "%d%%",
-                                         static_cast<int>(std::round(settings.defaultOpacity * 100.0f)));
+                           std::snprintf(
+                               buf, sizeof(buf), "%d%%",
+                               static_cast<int>(std::round(settings.defaultOpacity * 100.0f)));
                            if (gFonts.mono) ImGui::PushFont(gFonts.mono, 10.5f);
                            ImVec2 sz = ImGui::CalcTextSize(buf);
-                           cdl->AddText(ImVec2(cx + 168.0f - sz.x, y + (rh - sz.y) * 0.5f),
+                           cdl->AddText(ImVec2(cx + w - sz.x, y + (rh - sz.y) * 0.5f),
                                         colU32(pal.textPrimary), buf);
                            if (gFonts.mono) ImGui::PopFont();
                          });
@@ -657,18 +767,19 @@ void drawSettingsModal(float winW, float winH, bool darkMode, const UiPalette& p
 
         if (mCr) {
           matchCount++;
-          drawSettingRow(cdl, rowX, rowW, pal, StrId::SetDefCurveRadTitle,
-                         StrId::SetDefCurveRadDesc, 168.0f, [&](float cx, float y, float rh) {
-                           ImGui::SetCursorScreenPos(ImVec2(cx, y + (rh - 18.0f) * 0.5f));
+          const float w = std::round(168.0f * s);
+          drawSettingRow(cdl, rowX, rowW, s, pal, StrId::SetDefCurveRadTitle,
+                         StrId::SetDefCurveRadDesc, w, [&](float cx, float y, float rh) {
+                           ImGui::SetCursorScreenPos(ImVec2(cx, y + (rh - sliderH) * 0.5f));
                            if (thinSlider("##set_defcr", &settings.defaultCurveRadius, 0.0002f,
-                                          0.03f, 118.0f, pal, true)) {
+                                          0.03f, w - 50.0f * s, pal, true)) {
                              if (cbs.onDefaultsChanged) cbs.onDefaultsChanged();
                            }
                            char buf[16];
                            std::snprintf(buf, sizeof(buf), "%.4f", settings.defaultCurveRadius);
                            if (gFonts.mono) ImGui::PushFont(gFonts.mono, 10.0f);
                            ImVec2 sz = ImGui::CalcTextSize(buf);
-                           cdl->AddText(ImVec2(cx + 168.0f - sz.x, y + (rh - sz.y) * 0.5f),
+                           cdl->AddText(ImVec2(cx + w - sz.x, y + (rh - sz.y) * 0.5f),
                                         colU32(pal.textPrimary), buf);
                            if (gFonts.mono) ImGui::PopFont();
                          });
@@ -676,18 +787,19 @@ void drawSettingsModal(float winW, float winH, bool darkMode, const UiPalette& p
 
         if (mPr) {
           matchCount++;
-          drawSettingRow(cdl, rowX, rowW, pal, StrId::SetDefPointRadTitle,
-                         StrId::SetDefPointRadDesc, 168.0f, [&](float cx, float y, float rh) {
-                           ImGui::SetCursorScreenPos(ImVec2(cx, y + (rh - 18.0f) * 0.5f));
+          const float w = std::round(168.0f * s);
+          drawSettingRow(cdl, rowX, rowW, s, pal, StrId::SetDefPointRadTitle,
+                         StrId::SetDefPointRadDesc, w, [&](float cx, float y, float rh) {
+                           ImGui::SetCursorScreenPos(ImVec2(cx, y + (rh - sliderH) * 0.5f));
                            if (thinSlider("##set_defpr", &settings.defaultPointRadius, 0.0003f,
-                                          0.05f, 118.0f, pal, true)) {
+                                          0.05f, w - 50.0f * s, pal, true)) {
                              if (cbs.onDefaultsChanged) cbs.onDefaultsChanged();
                            }
                            char buf[16];
                            std::snprintf(buf, sizeof(buf), "%.4f", settings.defaultPointRadius);
                            if (gFonts.mono) ImGui::PushFont(gFonts.mono, 10.0f);
                            ImVec2 sz = ImGui::CalcTextSize(buf);
-                           cdl->AddText(ImVec2(cx + 168.0f - sz.x, y + (rh - sz.y) * 0.5f),
+                           cdl->AddText(ImVec2(cx + w - sz.x, y + (rh - sz.y) * 0.5f),
                                         colU32(pal.textPrimary), buf);
                            if (gFonts.mono) ImGui::PopFont();
                          });
@@ -695,14 +807,15 @@ void drawSettingsModal(float winW, float winH, bool darkMode, const UiPalette& p
 
         if (mBs) {
           matchCount++;
-          drawSettingRow(cdl, rowX, rowW, pal, StrId::SetBatchScopeTitle, StrId::SetBatchScopeDesc,
-                         156.0f, [&](float cx, float y, float rh) {
-                           ImGui::SetCursorScreenPos(ImVec2(cx, y + (rh - 22.0f) * 0.5f));
+          const float w = std::round(156.0f * s);
+          drawSettingRow(cdl, rowX, rowW, s, pal, StrId::SetBatchScopeTitle,
+                         StrId::SetBatchScopeDesc, w, [&](float cx, float y, float rh) {
+                           ImGui::SetCursorScreenPos(ImVec2(cx, y + (rh - segH) * 0.5f));
                            if (gFonts.regular) ImGui::PushFont(gFonts.regular, 10.5f);
                            int idx = settings.batchMeshesOnly ? 1 : 0;
                            const char* opts[2] = {tr(StrId::OptAllLayers),
                                                   tr(StrId::OptMeshesOnly)};
-                           if (segmentedControl("##set_bscope", &idx, opts, 2, 156.0f, 22.0f, pal,
+                           if (segmentedControl("##set_bscope", &idx, opts, 2, w, segH, pal,
                                                 darkMode)) {
                              settings.batchMeshesOnly = (idx == 1);
                              if (cbs.onDefaultsChanged) cbs.onDefaultsChanged();
@@ -714,9 +827,10 @@ void drawSettingsModal(float winW, float winH, bool darkMode, const UiPalette& p
         if (mSc) {
           matchCount++;
           drawSettingRow(
-              cdl, rowX, rowW, pal, StrId::SetScreenshotUiTitle, StrId::SetScreenshotUiDesc, 34.0f,
+              cdl, rowX, rowW, s, pal, StrId::SetScreenshotUiTitle, StrId::SetScreenshotUiDesc,
+              toggleW + 4.0f,
               [&](float cx, float y, float rh) {
-                ImGui::SetCursorScreenPos(ImVec2(cx + 2.0f, y + (rh - 16.0f) * 0.5f));
+                ImGui::SetCursorScreenPos(ImVec2(cx + 2.0f, y + (rh - toggleH) * 0.5f));
                 if (macToggleSwitch("##set_shotui", &settings.screenshotIncludeUI, pal)) {
                   if (cbs.onDefaultsChanged) cbs.onDefaultsChanged();
                 }
@@ -737,6 +851,7 @@ void drawSettingsModal(float winW, float winH, bool darkMode, const UiPalette& p
             {StrId::ScOpenFiles, "Cmd + O", "Ctrl + O"},
             {StrId::ScFilterLayers, "Cmd + F", "Ctrl + F"},
             {StrId::ScOpenSettings, "Cmd + ,", "Ctrl + ,"},
+            {StrId::ScZoomUiScale, "Cmd + / - / 0", "Ctrl + / - / 0"},
             {StrId::ScToggleSidebar, "Tab", "Tab"},
             {StrId::ScResetCamera, "R", "R"},
             {StrId::ScToggleProjection, "O", "O"},
@@ -745,22 +860,21 @@ void drawSettingsModal(float winW, float winH, bool darkMode, const UiPalette& p
             {StrId::ScToggleWireframe, "W", "W"},
             {StrId::ScSoloLayer, "S", "S"},
             {StrId::ScPrevNextLayer, "Up / Down", "Up / Down"},
-            {StrId::ScCloseModal, "Esc", "Esc"},
+            {StrId::ScCloseModal, "Esc / Cmd + W", "Esc"},
         };
         bool bannerDrawn = false;
-        const float scRowH = 34.0f;
+        const float scRowH = std::round(34.0f * s);
         for (size_t i = 0; i < sizeof(rows) / sizeof(rows[0]); ++i) {
 #if defined(__APPLE__)
           const char* keyStr = rows[i].macKey;
 #else
           const char* keyStr = rows[i].winKey;
 #endif
-          if (isSearching &&
-              !matchesSettingQuery(qLower, rows[i].desc, rows[i].desc, keyStr)) {
+          if (isSearching && !matchesSettingQuery(qLower, rows[i].desc, rows[i].desc, keyStr)) {
             continue;
           }
           if (isSearching && !bannerDrawn) {
-            drawSearchCategoryBanner(cdl, rowX, rowW, pal, StrId::CatShortcuts);
+            drawSearchCategoryBanner(cdl, rowX, rowW, s, pal, StrId::CatShortcuts);
             bannerDrawn = true;
           }
           matchCount++;
@@ -772,7 +886,7 @@ void drawSettingsModal(float winW, float winH, bool darkMode, const UiPalette& p
                        descTxt);
           if (gFonts.regular) ImGui::PopFont();
 
-          drawKeycapBadge(cdl, rowX + rowW, p.y + scRowH * 0.5f, keyStr, pal);
+          drawKeycapBadge(cdl, rowX + rowW, p.y + scRowH * 0.5f, s, keyStr, pal);
 
           cdl->AddLine(ImVec2(rowX, p.y + scRowH - 0.5f),
                        ImVec2(rowX + rowW, p.y + scRowH - 0.5f), colU32(pal.divider, 0.75f), 1.0f);
@@ -784,18 +898,23 @@ void drawSettingsModal(float winW, float winH, bool darkMode, const UiPalette& p
       if (!isSearching && uiState.activeCategory == 4) {
         ImVec2 p = ImGui::GetCursorScreenPos();
         if (gFonts.regular) ImGui::PushFont(gFonts.regular, 16.0f);
-        cdl->AddText(ImVec2(rowX, p.y + 14.0f), colU32(pal.textPrimary), "VitroMesh");
+        cdl->AddText(ImVec2(rowX, p.y + 14.0f * s), colU32(pal.textPrimary), "VitroMesh");
         if (gFonts.regular) ImGui::PopFont();
 
         if (gFonts.regular) ImGui::PushFont(gFonts.regular, 10.5f);
-        cdl->AddText(ImVec2(rowX, p.y + 38.0f), colU32(pal.textMuted), tr(StrId::AboutTagline));
+        cdl->AddText(ImVec2(rowX, p.y + 38.0f * s), colU32(pal.textMuted),
+                     tr(StrId::AboutTagline));
         if (gFonts.regular) ImGui::PopFont();
 
-        cdl->AddLine(ImVec2(rowX, p.y + 62.0f), ImVec2(rowX + rowW, p.y + 62.0f),
+        cdl->AddLine(ImVec2(rowX, p.y + 62.0f * s), ImVec2(rowX + rowW, p.y + 62.0f * s),
                      colU32(pal.divider, 0.85f), 1.0f);
-        ImGui::SetCursorScreenPos(ImVec2(rowX, p.y + 66.0f));
+        ImGui::SetCursorScreenPos(ImVec2(rowX, p.y + 66.0f * s));
 
-        drawAboutInfoRow(cdl, rowX, rowW, pal, tr(StrId::AboutVersionLabel), "1.0.0", true);
+#ifndef VITROMESH_VERSION
+#define VITROMESH_VERSION "0.1.0"
+#endif
+        drawAboutInfoRow(cdl, rowX, rowW, s, pal, tr(StrId::AboutVersionLabel), VITROMESH_VERSION,
+                         true);
 #if defined(__APPLE__) && (defined(__arm64__) || defined(__aarch64__))
         const char* archStr = "macOS · Apple Silicon (arm64)";
 #elif defined(__APPLE__)
@@ -805,33 +924,33 @@ void drawSettingsModal(float winW, float winH, bool darkMode, const UiPalette& p
 #else
         const char* archStr = "Linux · Native";
 #endif
-        drawAboutInfoRow(cdl, rowX, rowW, pal, tr(StrId::AboutArchLabel), archStr, true);
-        drawAboutInfoRow(cdl, rowX, rowW, pal, tr(StrId::AboutRendererLabel),
+        drawAboutInfoRow(cdl, rowX, rowW, s, pal, tr(StrId::AboutArchLabel), archStr, true);
+        drawAboutInfoRow(cdl, rowX, rowW, s, pal, tr(StrId::AboutRendererLabel),
                          "OpenGL 3.3+ / Polyscope 2.7", true);
-        drawAboutInfoRow(cdl, rowX, rowW, pal, tr(StrId::AboutStackLabel),
+        drawAboutInfoRow(cdl, rowX, rowW, s, pal, tr(StrId::AboutStackLabel),
                          "C++17 · Polyscope · Dear ImGui · GLFW", false);
-        drawAboutInfoRow(cdl, rowX, rowW, pal, tr(StrId::AboutRepoLabel),
+        drawAboutInfoRow(cdl, rowX, rowW, s, pal, tr(StrId::AboutRepoLabel),
                          "github.com/Mengman/VitroMesh", true);
       }
 
       if (isSearching && matchCount == 0) {
         ImVec2 p = ImGui::GetCursorScreenPos();
         if (gFonts.regular) ImGui::PushFont(gFonts.regular, 11.0f);
-        cdl->AddText(ImVec2(rowX, p.y + 18.0f), colU32(pal.textMuted),
+        cdl->AddText(ImVec2(rowX, p.y + 18.0f * s), colU32(pal.textMuted),
                      tr(StrId::SettingsNoMatches));
         if (gFonts.regular) ImGui::PopFont();
       }
 
       // Bottom breathing padding inside scroll area
-      ImGui::Dummy(ImVec2(1.0f, 14.0f));
+      ImGui::Dummy(ImVec2(1.0f, 14.0f * s));
     }
     ImGui::EndChild();
     ImGui::PopStyleVar();
+    ImGui::EndPopup();
   }
-  ImGui::End();
 
   ImGui::PopStyleVar(3);
-  ImGui::PopStyleColor(2);
+  ImGui::PopStyleColor(4);
 }
 
 } // namespace vitro

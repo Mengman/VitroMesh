@@ -14,6 +14,7 @@ struct AppSettings {
   // General
   LanguagePref language = LanguagePref::Auto;
   ThemePref theme = ThemePref::Dark;
+  float uiScale = 1.0f; // 0.85 .. 1.30 (step 0.05)
   bool autoResetCameraOnLoad = true;
   bool defaultSidebarOpen = true;
 

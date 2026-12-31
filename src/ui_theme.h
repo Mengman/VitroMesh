@@ -58,8 +58,14 @@ extern UiFonts gFonts;
 const UiPalette& getPalette(bool darkMode);
 const std::vector<std::array<float, 3>>& getCeramicMeshPalette();
 
-// Applies semantic colors and crisp flat metrics to ImGuiStyle + Polyscope viewport bgColor
-void applyTheme(bool darkMode);
+// Calibrated baseline multiplier: nominal 100% renders at 1.10x logical size
+constexpr float kUiScaleBaseline = 1.10f;
+
+// Applies semantic colors and scaled flat metrics to ImGuiStyle + Polyscope viewport bgColor
+void applyTheme(bool darkMode, float uiScale = 1.0f);
+
+// Returns current effective UI render scale (nominal uiScale * kUiScaleBaseline)
+float getUiScale();
 
 // Custom Polyscope font loader (Lato + Cousine with crisp Retina rasterization)
 std::tuple<ImFont*, ImFont*> loadVitroFonts(ImFontAtlas* atlas);

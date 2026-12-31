@@ -17,6 +17,7 @@ struct SettingsUiState {
 struct SettingsUiCallbacks {
   std::function<void()> onLanguageChanged;
   std::function<void()> onThemeChanged;
+  std::function<void()> onUiScaleChanged;
   std::function<void()> onRenderSettingsChanged;
   std::function<void()> onDefaultsChanged;
   std::function<void()> onResetAll;

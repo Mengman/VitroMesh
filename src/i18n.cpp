@@ -121,6 +121,10 @@ constexpr std::array<BilingualEntry, static_cast<size_t>(StrId::COUNT)> kStrings
     {"Dark", "深色"},
     {"Light", "浅色"},
 
+    {"Interface Scale", "界面缩放"},
+    {"Scale all UI text and controls proportionally (85% - 130%)", "等比缩放所有界面字体与控件尺寸（85% - 130%），即时生效"},
+    {"Decrease / increase UI scale (Double-click % to reset 100%)", "点击 −/+ 调整界面缩放（双击百分比恢复 100%）"},
+
     {"Auto-Reset Camera on Load", "加载时自动重置视角"},
     {"Automatically fit and center the camera after importing files", "导入新模型或点云后自动缩放并居中相机"},
 
@@ -186,6 +190,7 @@ constexpr std::array<BilingualEntry, static_cast<size_t>(StrId::COUNT)> kStrings
     {"Open 3D files (multi-select)", "打开三维模型文件（支持多选）"},
     {"Filter layers by name", "按名称筛选图层"},
     {"Open Settings window", "打开设置窗口"},
+    {"Scale UI larger / smaller / reset 100%", "放大 / 缩小 / 重置界面缩放（100%）"},
     {"Collapse or expand Layers sidebar", "收起或展开右侧图层栏"},
     {"Reset camera to fit all layers", "重置相机以完整显示所有图层"},
     {"Toggle Perspective / Orthographic projection", "切换透视 / 正交投影"},

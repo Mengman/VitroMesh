@@ -118,6 +118,10 @@ enum class StrId {
   OptDark,
   OptLight,
 
+  SetUiScaleTitle,
+  SetUiScaleDesc,
+  UiScaleStepperTip,
+
   SetAutoResetCamTitle,
   SetAutoResetCamDesc,
 
@@ -183,6 +187,7 @@ enum class StrId {
   ScOpenFiles,
   ScFilterLayers,
   ScOpenSettings,
+  ScZoomUiScale,
   ScToggleSidebar,
   ScResetCamera,
   ScToggleProjection,

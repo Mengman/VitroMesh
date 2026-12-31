@@ -25,6 +25,7 @@ UiFonts gFonts;
 namespace {
 
 std::unordered_map<ImGuiID, float> gAnimMap;
+float gEffectiveUiScale = kUiScaleBaseline;
 
 ImVec4 rgba(int r, int g, int b, float a = 1.0f) {
   return ImVec4(r / 255.0f, g / 255.0f, b / 255.0f, a);
@@ -130,7 +131,11 @@ const UiPalette& getPalette(bool darkMode) { return darkMode ? kDarkPalette : kL
 
 const std::vector<std::array<float, 3>>& getCeramicMeshPalette() { return kCeramicPalette; }
 
-void applyTheme(bool darkMode) {
+float getUiScale() { return gEffectiveUiScale; }
+
+void applyTheme(bool darkMode, float uiScale) {
+  const float nominal = std::clamp(uiScale, 0.85f, 1.30f);
+  gEffectiveUiScale = nominal * kUiScaleBaseline;
   const UiPalette& p = getPalette(darkMode);
   ImGuiStyle& s = ImGui::GetStyle();
   s = ImGuiStyle();
@@ -156,9 +161,10 @@ void applyTheme(bool darkMode) {
   s.GrabRounding = 4.0f;
   s.TabRounding = 4.0f;
 
-  const float scale = (polyscope::options::uiScale > 0.1f) ? polyscope::options::uiScale : 1.0f;
-  s.ScaleAllSizes(scale);
-  s.FontScaleMain = scale;
+  const float baseScale = (polyscope::options::uiScale > 0.1f) ? polyscope::options::uiScale : 1.0f;
+  const float effScale = baseScale * gEffectiveUiScale;
+  s.ScaleAllSizes(effScale);
+  s.FontScaleMain = effScale;
 
   ImVec4* c = s.Colors;
   c[ImGuiCol_Text] = p.textPrimary;

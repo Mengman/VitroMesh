@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cmath>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -126,6 +127,9 @@ AppSettings loadAppSettings() {
       s.language = langFromStr(unquoteCopy(val));
     } else if (key == "theme") {
       s.theme = themeFromStr(unquoteCopy(val));
+    } else if (key == "uiScale") {
+      float raw = std::clamp(parseFloatVal(val, s.uiScale), 0.85f, 1.30f);
+      s.uiScale = std::round(raw * 20.0f) / 20.0f;
     } else if (key == "autoResetCameraOnLoad") {
       s.autoResetCameraOnLoad = parseBoolVal(val, s.autoResetCameraOnLoad);
     } else if (key == "defaultSidebarOpen") {
@@ -175,6 +179,7 @@ bool saveAppSettings(const AppSettings& s) {
     out << "{\n"
         << "  \"language\": \"" << langToStr(s.language) << "\",\n"
         << "  \"theme\": \"" << themeToStr(s.theme) << "\",\n"
+        << "  \"uiScale\": " << s.uiScale << ",\n"
         << "  \"autoResetCameraOnLoad\": " << (s.autoResetCameraOnLoad ? "true" : "false") << ",\n"
         << "  \"defaultSidebarOpen\": " << (s.defaultSidebarOpen ? "true" : "false") << ",\n"
         << "  \"oitMode\": " << s.oitMode << ",\n"
